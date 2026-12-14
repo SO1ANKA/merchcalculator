@@ -101,8 +101,9 @@ export function saveEvent(state,plan,meta) {
   let event=state.events.find(e=>e.id===state.editingId);
   if(event && (event.status==='completed'||event.sales.length)) fail('После продаж план менять нельзя. Создай новый расчёт.');
   const snapshot=clone(plan), result=projection(plan);
-  snapshot.lines=snapshot.lines.map(l=>({...l,price:result.lines.find(x=>x.itemId===l.itemId).price}));
-  snapshot.promos=snapshot.promos.map(p=>({...p,price:result.bundles.find(b=>b.id===p.id).price}));
+  // Projection preserves input order. Only mutate the deep copy.
+  snapshot.lines.forEach((line,i)=>{line.price=result.lines[i].price;});
+  snapshot.promos.forEach((promo,i)=>{promo.price=result.bundles[i].price;});
   if(!event) { event={id:uid(),status:'planned',sales:[],checklist:[{id:uid(),text:'Упаковать мерч',done:false},{id:uid(),text:'Подготовить ценники',done:false},{id:uid(),text:'Собрать оформление стола',done:false}],createdAt:Date.now()}; state.events.push(event); }
   Object.assign(event,{name:meta.name.trim(),date:meta.date||'',address:meta.address.trim(),plan:snapshot});
   state.editingId=null; state.draft=blankPlan(); return event.id;
@@ -122,23 +123,34 @@ export function sellEvent(state,id,quantities,bundles,override=null,finish=false
   const sold=soldCounts(event), remaining=Object.fromEntries(event.plan.lines.map(l=>[l.itemId,l.qty-(sold[l.itemId]||0)]));
   const hasSale=Object.values(quantities).some(n=>n>0)||Object.values(bundles).some(n=>n>0);
   if(!hasSale&&!finish) fail('Укажи количество проданного.');
-  if(hasSale) { const sale=makeSale(event.plan,remaining,quantities,bundles,override); for(const [itemId,qty] of Object.entries(sale.counts)) {const item=state.inventory.find(i=>i.id===itemId); if(!item||item.qty<qty) fail('Недостаточно товара в инвентаре.');} for(const [itemId,qty] of Object.entries(sale.counts)) state.inventory.find(i=>i.id===itemId).qty-=qty; event.sales.push(sale); }
+  if(hasSale) {
+    const sale=makeSale(event.plan,remaining,quantities,bundles,override);
+    const stock=new Map(state.inventory.map(item=>[item.id,item]));
+    const counts=Object.entries(sale.counts);
+    for(const [itemId,qty] of counts) {
+      const item=stock.get(itemId);
+      if(!item||item.qty<qty)fail('Недостаточно товара в инвентаре.');
+    }
+    for(const [itemId,qty] of counts) stock.get(itemId).qty-=qty;
+    event.sales.push(sale);
+  }
   event.status=finish?'completed':'live'; if(finish) event.completedAt=Date.now();
 }
 export function transferShelf(state,id,itemId,qty,returning=false) {
   const shelf=state.shelves.find(s=>s.id===id), item=state.inventory.find(i=>i.id===itemId);
   if(!shelf||!item||!Number.isInteger(qty)||qty<1) fail('Проверь товар и количество.');
   if(returning) { if(qty>(shelf.stock[itemId]||0)) fail('На полке нет такого количества.'); shelf.stock[itemId]-=qty; }
-  else { if(qty>available(state,itemId)) fail(`Доступно ${available(state,itemId)} шт.`); const old=shelf.stock[itemId]||0; shelf.costs[itemId]=roundMoney(((shelf.costs[itemId]||0)*old+item.cost*qty)/(old+qty)); shelf.stock[itemId]=old+qty; shelf.prices[itemId]??=item.price; }
+  else { const free=available(state,itemId);if(qty>free) fail(`Доступно ${free} шт.`); const old=shelf.stock[itemId]||0; shelf.costs[itemId]=roundMoney(((shelf.costs[itemId]||0)*old+item.cost*qty)/(old+qty)); shelf.stock[itemId]=old+qty; shelf.prices[itemId]??=item.price; }
   shelf.movements.push({id:uid(),date:today(),itemId,qty,kind:returning?'return':'supply'});
 }
 export function sellShelf(state,id,quantities,override=null) {
   const shelf=state.shelves.find(s=>s.id===id); if(!shelf) fail('Полка не найдена.');
-  const plan={lines:Object.keys(shelf.stock).map(itemId=>{const item=state.inventory.find(i=>i.id===itemId); return {itemId,name:item.name,cost:shelf.costs[itemId]??item.cost,price:shelf.prices[itemId]??item.price};}),promos:[]};
+  const stock=new Map(state.inventory.map(item=>[item.id,item]));
+  const plan={lines:Object.keys(shelf.stock).map(itemId=>{const item=stock.get(itemId); return {itemId,name:item.name,cost:shelf.costs[itemId]??item.cost,price:shelf.prices[itemId]??item.price};}),promos:[]};
   const sale=makeSale(plan,shelf.stock,quantities,{},override);
   sale.commission=roundMoney(sale.revenue*shelf.commission/100);
-  for(const [itemId,qty] of Object.entries(sale.counts)) { if(state.inventory.find(i=>i.id===itemId).qty<qty) fail('Недостаточно товара.'); }
-  for(const [itemId,qty] of Object.entries(sale.counts)) { shelf.stock[itemId]-=qty; state.inventory.find(i=>i.id===itemId).qty-=qty; }
+  for(const [itemId,qty] of Object.entries(sale.counts)) { if(stock.get(itemId).qty<qty) fail('Недостаточно товара.'); }
+  for(const [itemId,qty] of Object.entries(sale.counts)) { shelf.stock[itemId]-=qty; stock.get(itemId).qty-=qty; }
   shelf.sales.push(sale);
 }
 export function shelfReport(shelf,month=today().slice(0,7)) { const sales=shelf.sales.filter(s=>s.date.startsWith(month)),rent=sum(shelf.payments.filter(p=>p.date.startsWith(month)).map(p=>p.amount)); const revenue=sum(sales.map(s=>s.revenue)),cogs=sum(sales.map(s=>s.cogs)),commission=sum(sales.map(s=>s.commission||0)); return {revenue:roundMoney(revenue),cogs:roundMoney(cogs),commission:roundMoney(commission),rent:roundMoney(rent),profit:roundMoney(revenue-cogs-commission-rent)}; }
@@ -160,7 +172,7 @@ export function validateState(state) {
   checkPlan(state.draft);
   const saleCheck=s=>{if(!s||!num(s.revenue)||!num(s.cogs)||!string(s.date,20)||!s.counts||!Array.isArray(s.details)) fail('Некорректная история продаж.');for(const [id,qty]of Object.entries(s.counts))if(!ids.has(id)||!integer(qty)) fail('Некорректные продажи.');for(const d of s.details)if(!string(d.name,120)||!integer(d.qty)||!num(d.price))fail('Некорректные продажи.');};
   const placeIds=new Set();
-  for(const event of state.events) {if(!safeId(event.id)||placeIds.has(event.id)||!string(event.name,120)||!event.name.trim()||!string(event.date,20)||!string(event.address)||!['planned','live','completed'].includes(event.status)||!Array.isArray(event.sales)||!Array.isArray(event.checklist))fail('Некорректное мероприятие.');placeIds.add(event.id);checkPlan(event.plan);for(const sale of event.sales)saleCheck(sale);const sold=soldCounts(event);for(const [id,qty]of Object.entries(sold)){const line=event.plan.lines.find(l=>l.itemId===id);if(!line||qty>line.qty)fail('Продажи превышают количество на маркете.');}for(const c of event.checklist)if(!string(c.id,100)||!string(c.text,300)||typeof c.done!=='boolean') fail('Некорректный чеклист.');}
+  for(const event of state.events) {if(!safeId(event.id)||placeIds.has(event.id)||!string(event.name,120)||!event.name.trim()||!string(event.date,20)||!string(event.address)||!['planned','live','completed'].includes(event.status)||!Array.isArray(event.sales)||!Array.isArray(event.checklist))fail('Некорректное мероприятие.');placeIds.add(event.id);checkPlan(event.plan);for(const sale of event.sales)saleCheck(sale);const sold=soldCounts(event),lines=new Map(event.plan.lines.map(l=>[l.itemId,l]));for(const [id,qty]of Object.entries(sold)){const line=lines.get(id);if(!line||qty>line.qty)fail('Продажи превышают количество на маркете.');}for(const c of event.checklist)if(!string(c.id,100)||!string(c.text,300)||typeof c.done!=='boolean') fail('Некорректный чеклист.');}
   for(const shelf of state.shelves) {if(!safeId(shelf.id)||placeIds.has(shelf.id)||!string(shelf.name,120)||!shelf.name.trim()||!string(shelf.address)||!num(shelf.rent)||!num(shelf.commission,100)||!integer(shelf.interval)||!string(shelf.nextCheck,20)||!string(shelf.nextRent,20)||!Array.isArray(shelf.sales)||!Array.isArray(shelf.payments)||!Array.isArray(shelf.movements)||!shelf.stock||!shelf.prices||!shelf.costs||!shelf.targets)fail('Некорректная полка.');placeIds.add(shelf.id);for(const [id,q]of Object.entries(shelf.stock))if(!ids.has(id)||!integer(q)||!num(shelf.prices[id])||!num(shelf.costs[id]))fail('Некорректный запас полки.');for(const sale of shelf.sales){saleCheck(sale);if(!num(sale.commission,1e9))fail('Некорректная комиссия.');}for(const p of shelf.payments)if(!num(p.amount)||!string(p.date,20))fail('Некорректная аренда.');for(const target of Object.values(shelf.targets))if(!integer(target))fail('Некорректный целевой запас.');}
   const levels=stockLevels(state);
   for(const item of state.inventory) if(levels.get(item.id).free<0) fail(`«${item.name}»: резерв превышает остаток.`);
@@ -227,10 +239,11 @@ export function setPlanQuantity(state,itemId,qty) {
   else state.draft.lines.push({itemId,name:item.name,category:item.category,qty,cost:item.cost,price:item.price,photo:item.photo||false,color:item.color||'red'});
 }
 
+const byName=new Intl.Collator('ru',{numeric:true});
 export function sortedInventory(items,{search='',category='',sort='name'}={}){
- const names=(a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true});
+ const names=(a,b)=>byName.compare(a.name,b.name),query=search.trim().toLocaleLowerCase('ru');
  const order={name:names,'price-asc':(a,b)=>a.price-b.price||names(a,b),'price-desc':(a,b)=>b.price-a.price||names(a,b),'qty-asc':(a,b)=>a.qty-b.qty||names(a,b),'qty-desc':(a,b)=>b.qty-a.qty||names(a,b),category:(a,b)=>a.category.localeCompare(b.category,'ru')||names(a,b)};
- return items.filter(i=>!i.archived&&(!category||i.category===category)&&i.name.toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru'))).sort(order[sort]||names);
+ return items.filter(i=>!i.archived&&(!category||i.category===category)&&(!query||i.name.toLocaleLowerCase('ru').includes(query))).sort(order[sort]||names);
 }
 export function remainingSales(event,leftovers){
  if(!event||event.status==='completed')fail('Маркет уже завершён.');

@@ -1,0 +1,91 @@
+/* Shared geometry for native dialogs. Do not animate the keyboard's own inset. */
+:root{--visible-top:0px;--visible-height:100dvh;--keyboard-offset:0px}
+html.modal-open{overflow:hidden;overscroll-behavior:none}
+html.modal-open .ambient-stars span,html.modal-open .companion svg{animation-play-state:paused}
+html[data-appearance=classic] .ambient-stars{display:none}
+html body dialog[open]{
+ --edge-top:max(var(--visible-top),var(--safe-top));
+ --edge-bottom:max(var(--keyboard-offset),var(--safe-bottom));
+ --room:calc(var(--visible-height) - (var(--edge-top) - var(--visible-top)) - (var(--edge-bottom) - var(--keyboard-offset)));
+ position:fixed;inset:calc(var(--edge-top) + 10px) var(--safe-right,0px) calc(var(--edge-bottom) + 10px) var(--safe-left,0px);
+ max-height:calc(var(--room) - 20px);max-width:calc(100% - var(--safe-left,0px) - var(--safe-right,0px) - 16px);
+ transform:none;margin:auto;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;
+ scroll-padding-block:70px 72px;
+}
+html body dialog[open] .sheet-header{position:sticky;top:0;z-index:5}
+.sheet-header h2{min-width:0;overflow-wrap:anywhere;outline:none}
+.sheet-header .icon-btn{flex:none}
+.sheet-header h2>.pixel-icon{height:18px;width:18px;margin-right:8px;vertical-align:-1px}
+.sheet-footer{min-width:0}.sheet-footer>*{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.form-step-label:focus{outline:none}
+dialog.leaving>*{pointer-events:none}
+html.editing-field:not(.modal-open) .bottom-nav{visibility:hidden;pointer-events:none}
+@media(max-width:800px){
+html.editing-field:not(.modal-open) .app-shell{padding-bottom:max(115px,calc(var(--keyboard-offset) + 40px))}
+html.editing-field:not(.modal-open) #toast{bottom:calc(var(--keyboard-offset) + 12px)}
+ html body dialog[open]:not(.welcome-sheet,.chiikawa-sheet,.quantity-dialog){
+  top:auto;bottom:var(--keyboard-offset);margin:0 auto;width:auto;max-width:none;
+  max-height:calc(var(--room) - 8px + var(--edge-bottom) - var(--keyboard-offset));
+  padding-bottom:calc(var(--edge-bottom) - var(--keyboard-offset));border-radius:16px 16px 0 0;
+ }
+ html body dialog[open] .sheet-header{min-height:50px;padding:7px 14px}
+ html body dialog[open] .sheet-header h2{font-size:18px}
+ html body dialog[open] .sheet-header .icon-btn{min-width:40px;min-height:40px}
+ html body dialog[open]:not(.welcome-sheet,.chiikawa-sheet) .sheet-footer{
+  position:sticky;bottom:0;background:var(--card);padding:10px 0 12px;margin:12px 0 0;z-index:3;
+  box-shadow:0 -1px var(--line),0 -7px 9px var(--card);
+ }
+ html body dialog[open]:not(.welcome-sheet,.chiikawa-sheet) .sheet-body:has(.sheet-footer){padding-bottom:0}
+ html body dialog[open]:not(.welcome-sheet) .sheet-description{line-height:1.45;margin-bottom:12px}
+ html body dialog[open] .sheet-footer .button{min-height:46px;padding:10px 8px}
+ html body dialog[open] .sheet-body input:not([type=checkbox],[type=range]),html body #main input:not([type=checkbox],[type=range]){font-size:max(16px,1em)}
+ html body dialog[open] .quantity-picker input{font-size:21px}
+ .form-step-label{margin-bottom:10px}
+ .sheet-body .form-error:not(:empty){padding:8px 0}
+ .sheet-body .detail-tabs{top:55px}
+}
+html.short-view body dialog[open] .sheet-header{position:static;min-height:40px;padding-block:4px}
+html.short-view body dialog[open]:not(.welcome-sheet,.chiikawa-sheet) .sheet-footer,
+html.short-view .detail-tabs{position:static}
+html.short-view body dialog[open]{scroll-padding-block:10px}
+html.short-view .quantity-dialog .quantity-limit{display:none}
+html.short-view .quantity-dialog .sheet-body{padding-top:6px}
+@media(prefers-reduced-motion:no-preference){
+ dialog[open]:not(.leaving){animation:pop-in 175ms cubic-bezier(.2,.8,.2,1)}
+ dialog[open]::backdrop{animation:dim-in 150ms ease-out}
+ dialog[open].leaving::backdrop{animation:dim-in 120ms ease-in reverse forwards}
+ @keyframes pop-in{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
+ @keyframes dim-in{from{opacity:0}to{opacity:1}}
+}
+
+html body dialog .category-choices{gap:8px;margin-bottom:12px}
+html body dialog .category-choice{
+  min-height:62px;padding:7px 10px;justify-content:flex-start;flex-direction:row;
+  text-align:left;gap:9px;min-width:0;font-size:15px;border-radius:10px;line-height:1.15
+}
+html body dialog .category-choice svg{flex:none;width:36px;height:36px}
+html body dialog .category-choice.selected{color:var(--blue)}
+html body dialog .field-hint-error{display:block;color:var(--red);margin-top:5px;font-size:14px;line-height:1.35}
+html body dialog input[aria-invalid=true]{border-color:var(--red)}
+html body dialog .quantity-picker:has(.field-hint-error){row-gap:0}
+html body dialog .quantity-picker .field-hint-error{grid-column:1/-1;grid-row:2}
+@media(max-width:460px){
+ html body dialog .category-choice{padding:7px 5px;min-height:56px;gap:6px;font-size:14px}
+ html body dialog .category-choice svg{width:32px;height:32px}
+ html body dialog .category-choices{gap:6px}
+}
+@media(max-width:365px){
+ html body dialog .category-choice{font-size:13px;gap:4px;padding-inline:4px;min-height:50px}
+ html body dialog .category-choice svg{width:27px;height:27px}
+ html body dialog[open]:not(.welcome-sheet,.chiikawa-sheet,.quantity-dialog) .sheet-body{padding-inline:13px}
+}
+@media(max-height:500px){
+ html body .simple-calculator>#summary,html body .pro-layout .summary-column{position:static}
+}
+@media(min-width:801px){
+ .toolbar .filter-button{max-width:none;min-height:50px;padding:9px 16px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .sheet-body .category-choice{transition:background .12s,border-color .12s}
+ .sheet-body .category-choice:active svg{translate:0 1px}
+}

@@ -1,7 +1,53 @@
 const SCOPE=new URL(self.registration.scope);
 const PREFIX=`solyanka:${SCOPE.pathname}:`;
-const CACHE=PREFIX+'unified-14-album-caption';
-const FILES=['render-shell.mjs','photo-cache.mjs','list-controls.mjs','easter-egg.mjs','assets/chiikawa/01.jpg','assets/chiikawa/02.jpg','assets/chiikawa/03.jpg','assets/chiikawa/04.jpg','assets/chiikawa/05.jpg','assets/chiikawa/06.jpg','assets/chiikawa/07.jpg','assets/chiikawa/08.jpg','assets/chiikawa/09.jpg','assets/chiikawa/10.jpg','assets/chiikawa/11.jpg','assets/yuna-portrait.webp','assets/yuna-mop.webp','assets/brand-main.webp','assets/brand-alt.webp','assets/wallpaper-portrait.webp','assets/wallpaper-landscape.webp','assets/novel-xp.jpg','assets/kei-explain.webp','assets/kei-folded.webp','assets/kei-neutral.webp','assets/kei-chibi.webp','assets/yuna-notes.webp','assets/neli-computer.webp','assets/leya-bin.webp','assets/yuna-happy.webp','assets/yuna-surprised.webp','assets/team.webp','index.html','styles.css','retro.css','appearance.css','appearance.mjs','app.mjs','domain.mjs','storage.mjs','collaboration.mjs','assets/merch-wordmark.svg','assets/favicon.svg','manifest.webmanifest','assets/kei-think.webp','assets/kei-welcome.webp','assets/backup-art.webp','assets/calculator-art.webp','assets/delete-art.webp','assets/kei-desktop.webp','assets/reference/cinni-wing-left.png','assets/reference/cinni-wing-right.png'];
+const CACHE=PREFIX+'pixel-17';
+const FILES=[
+  "app.mjs",
+  "appearance.css",
+  "appearance.mjs",
+  "assets/brand-main.webp",
+  "assets/chiikawa/01.jpg",
+  "assets/chiikawa/02.jpg",
+  "assets/chiikawa/03.jpg",
+  "assets/chiikawa/04.jpg",
+  "assets/chiikawa/05.jpg",
+  "assets/chiikawa/06.jpg",
+  "assets/chiikawa/07.jpg",
+  "assets/chiikawa/08.jpg",
+  "assets/chiikawa/09.jpg",
+  "assets/chiikawa/10.jpg",
+  "assets/chiikawa/11.jpg",
+  "assets/favicon.svg",
+  "assets/kei-chibi.webp",
+  "assets/kei-explain.webp",
+  "assets/kei-folded.webp",
+  "assets/kei-neutral.webp",
+  "assets/leya-bin.webp",
+  "assets/neli-computer.webp",
+  "assets/novel-xp.jpg",
+  "assets/team.webp",
+  "assets/wallpaper-landscape.webp",
+  "assets/wallpaper-portrait.webp",
+  "assets/yuna-happy.webp",
+  "assets/yuna-mop.webp",
+  "assets/yuna-notes.webp",
+  "assets/yuna-portrait.webp",
+  "assets/yuna-surprised.webp",
+  "collaboration.mjs",
+  "comfort.css",
+  "domain.mjs",
+  "easter-egg.mjs",
+  "index.html",
+  "list-controls.mjs",
+  "manifest.webmanifest",
+  "photo-cache.mjs",
+  "pixels.mjs",
+  "render-shell.mjs",
+  "retro.css",
+  "storage.mjs",
+  "styles.css",
+  "viewport.mjs"
+];
 const URLS=new Set(FILES.map(file=>new URL(file,SCOPE).href));
 const INDEX=new URL('index.html',SCOPE).href;
 self.addEventListener('install',event=>{
@@ -22,11 +68,11 @@ self.addEventListener('fetch',event=>{
   event.respondWith((async()=>{
     // Installed files form one release. Serve them immediately, even if the
     // network is slow; a new worker/cache refreshes the release on update.
-    const cache=await caches.open(CACHE),cached=await cache.match(key);
+    const cache=await caches.open(CACHE).catch(()=>null),cached=await cache?.match(key).catch(()=>null);
     if(cached)return cached;
     try{
-      const response=await fetch(request);
-      if(response.ok){const copy=response.clone();event.waitUntil(caches.open(CACHE).then(cache=>cache.put(key,copy)).catch(()=>{}));}
+      const response=await fetch(key);
+      if(response.ok && cache)await cache.put(key,response.clone()).catch(()=>{});
       return response;
     }catch{
       return Response.error();
