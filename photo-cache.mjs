@@ -11,7 +11,11 @@ export class PhotoCache{
   entry.promise=Promise.resolve().then(()=>this.read(id)).then(blob=>{
    if(!blob||this.entries.get(id)!==entry)return null;
    return entry.url=this.create(blob);
-  }).catch(()=>null);
+  }).catch(()=>null).then(url=>{
+   // A temporary read error must not hide a restored photo until app restart.
+   if(!url&&this.entries.get(id)===entry)this.entries.delete(id);
+   return url;
+  });
   return entry.promise;
  }
  trim(active=new Set()){

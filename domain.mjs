@@ -16,14 +16,20 @@ export function reserved(state,itemId,excludeEvent=null) {
 }
 export function available(state,itemId,excludeEvent=null) { const item=state.inventory.find(i=>i.id===itemId); return item?item.qty-reserved(state,itemId,excludeEvent):0; }
 // Build once for a screen or validation pass; never cache across state changes.
-export function stockLevels(state,excludeEvent=null) {
+export function stockLevels(state,excludeEvent=null,byPlace=false) {
   const levels=new Map(state.inventory.map(item=>[item.id,{held:0,free:item.qty}]));
-  const hold=(id,qty)=>{const level=levels.get(id);if(level){level.held+=qty;level.free-=qty;}};
+  const hold=(id,qty,type,name)=>{
+    const level=levels.get(id);
+    if(!level||!qty)return;
+    level.held+=qty;
+    level.free-=qty;
+    if(byPlace)(level.places??=[]).push({type,name,qty});
+  };
   for(const event of state.events) if(event.status!=='completed'&&event.id!==excludeEvent) {
     const sold=soldCounts(event);
-    for(const line of event.plan.lines) hold(line.itemId,line.qty-(sold[line.itemId]||0));
+    for(const line of event.plan.lines) hold(line.itemId,line.qty-(sold[line.itemId]||0),'market',event.name);
   }
-  for(const shelf of state.shelves) for(const [id,qty] of Object.entries(shelf.stock)) hold(id,qty);
+  for(const shelf of state.shelves) for(const [id,qty] of Object.entries(shelf.stock)) hold(id,qty,'shelf',shelf.name);
   return levels;
 }
 export const eventExpenses = plan => roundMoney(plan.table+sum(plan.expenses.map(e=>e.amount)));
@@ -260,4 +266,18 @@ export function finishEventByRemaining(state,id,leftovers,revenue=null){
  const hasSales=Object.values(counts).some(q=>q>0);
  if(!hasSales&&revenue!==null&&revenue!==0)fail('Новых продаж нет. Выручка уже записана.');
  sellEvent(state,id,counts,{},revenue,true);
+}
+
+// Count designs, not pieces. Keep the order stable when switching tabs.
+export function inventoryGroups(items,selected=''){
+  const counts=new Map();
+  let total=0;
+  for(const item of items)if(!item.archived){
+    total++;
+    counts.set(item.category,(counts.get(item.category)||0)+1);
+  }
+  if(selected&&!counts.has(selected))counts.set(selected,0);
+  const groups=Array.from(counts,([category,count])=>({category,count}));
+  groups.sort((a,b)=>b.count-a.count||byName.compare(a.category,b.category));
+  return [{category:'',count:total},...groups];
 }

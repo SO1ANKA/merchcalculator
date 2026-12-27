@@ -3,9 +3,16 @@
 export function viewportBox(layoutHeight, visual, telegramHeight) {
   const height = Math.max(1, layoutHeight);
   const top = Math.max(0, Math.min(height - 1, visual?.offsetTop || 0));
-  const bottom = Math.min(height, top + (visual?.height || height),
-    telegramHeight > 0 ? Math.max(top + 1, telegramHeight) : height);
+  // Telegram reports a height, not a bottom coordinate. Both APIs may
+  // report the same keyboard reduction while iOS pans to the focused input.
+  const bottom = Math.min(height, top + Math.min(visual?.height || height,
+    telegramHeight > 0 ? telegramHeight : height));
   return {top, visible: bottom - top, inset: height - bottom};
+}
+
+// Match the safe-area intersection used by --room in comfort.css.
+export function usableHeight(box, safeTop = 0, safeBottom = 0) {
+  return Math.max(0, box.visible - Math.max(0, safeTop - box.top) - Math.max(0, safeBottom - box.inset));
 }
 
 export function fieldDelta(rect, top, bottom) {
@@ -19,6 +26,11 @@ const closing = new WeakMap();
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let frame = 0, settle, lastBox, reveal = false, release;
 
+function cancelReveal() {
+  reveal = false;
+  clearTimeout(settle);
+}
+
 export function refreshViewport(ensureField = false) {
   reveal ||= ensureField;
   if (!frame) frame = requestAnimationFrame(syncViewport);
@@ -31,6 +43,7 @@ function syncViewport() {
   const box = viewportBox(window.innerHeight, window.visualViewport, tg?.initData ? tg.viewportHeight : 0);
   const inDialog = !!document.querySelector('dialog[open]');
   const extraTop = parseFloat(html.style.getPropertyValue('--content-top'))||0;
+  const extraBottom = (tg?.safeAreaInset?.bottom || 0) + (tg?.contentSafeAreaInset?.bottom || 0);
   const editing = field?.matches(editor);
   if (editing) {
     resizing.get(field.closest('dialog'))?.cancel();
@@ -49,20 +62,21 @@ function syncViewport() {
     html.style.setProperty('--keyboard-offset', box.inset + 'px');
     lastBox = box;
   }
-  html.classList.toggle('short-view', box.visible - Math.max(0, extraTop-box.top) < 350);
+  html.classList.toggle('short-view', usableHeight(box, extraTop, extraBottom) < 350);
   html.classList.toggle('modal-open', inDialog);
   if (editing && reveal) {
     clearTimeout(settle);
     settle = setTimeout(() => {
       if (field !== document.activeElement || !field.isConnected) return;
       const dialog = field.closest('dialog');
+      if (dialog && (!dialog.open || closing.has(dialog))) return;
       const header = dialog?.querySelector('.sheet-header');
       const footer = dialog?.querySelector('.sheet-footer');
       const margin = 12;
       const hint = field.dataset.validationHint && document.getElementById(field.dataset.validationHint);
-      const safe = document.querySelector('.app-shell');
+      const safe = !dialog && document.querySelector('.app-shell');
       const top = dialog ? Math.max(lastBox.top,header?.getBoundingClientRect().bottom || 0)
-        : Math.max(lastBox.top, safe ? parseFloat(getComputedStyle(safe).paddingTop) || 0 : 0);
+        : Math.max(lastBox.top, extraTop, safe ? parseFloat(getComputedStyle(safe).paddingTop) || 0 : 0);
       let bottom = lastBox.top + lastBox.visible;
       if (dialog) bottom = Math.min(bottom, dialog.getBoundingClientRect().bottom, footer?.getBoundingClientRect().top ?? Infinity);
       const rect=field.getBoundingClientRect();
@@ -77,7 +91,10 @@ function syncViewport() {
 export function watchViewport() {
   const ensure = () => refreshViewport(true);
   document.addEventListener('focusin', ensure);
-  document.addEventListener('focusout', () => refreshViewport());
+  document.addEventListener('focusout', () => {cancelReveal(); refreshViewport();});
+  // A deliberate scroll wins over a pending keyboard correction.
+  document.addEventListener('touchmove', cancelReveal, {passive:true});
+  document.addEventListener('wheel', cancelReveal, {passive:true});
   window.visualViewport?.addEventListener('resize', ensure);
   window.visualViewport?.addEventListener('scroll', () => refreshViewport(window.visualViewport.offsetTop!==lastBox?.top));
   window.addEventListener('resize', ensure);
@@ -122,6 +139,7 @@ export function animatePage(page) {
 
 export function dismiss(dialog, done) {
   if (!dialog.open || closing.has(dialog)) return;
+  cancelReveal();
   resizing.get(dialog)?.cancel();
   resizing.delete(dialog);
   const finish = () => {
@@ -135,11 +153,15 @@ export function dismiss(dialog, done) {
   dialog.classList.add('leaving');
   const exit = dialog.animate([{opacity:1,translate:'0 0'},{opacity:0,translate:'0 9px'}],{duration:120,easing:'ease-in',fill:'forwards'});
   closing.set(dialog,exit);
-  exit.onfinish = () => {
+  // A backgrounded WebView can suspend animation frames mid-dismissal.
+  const complete = () => {
+    clearTimeout(deadline);
     if (closing.get(dialog) !== exit) return;
     finish();
     exit.cancel();
   };
+  const deadline = setTimeout(complete, 280);
+  exit.onfinish = complete;
 }
 
 export function bindDialog(dialog, close) {
@@ -152,7 +174,11 @@ export function bindDialog(dialog, close) {
   };
   let start;
   dialog.addEventListener('pointerdown', e => {start = outside(e) ? [e.clientX,e.clientY] : null;});
+  dialog.addEventListener('pointermove', e => {
+    if (start && Math.hypot(e.clientX-start[0], e.clientY-start[1]) >= 10) start = null;
+  });
   dialog.addEventListener('pointercancel', () => {start = null;});
+  dialog.addEventListener('close', () => {start = null;});
   dialog.addEventListener('click', e => {
     if (start && outside(e) && Math.hypot(e.clientX-start[0], e.clientY-start[1]) < 10) close();
     start = null;
@@ -203,7 +229,8 @@ export function beforeSheetChange(dialog) {
   resizing.get(dialog)?.cancel();
   resizing.delete(dialog);
   requestAnimationFrame(()=>{
-    if(!dialog.open || closing.has(dialog) || resizing.has(dialog) || lastBox?.inset>0)return;
+    if(!dialog.open || closing.has(dialog) || resizing.has(dialog) || lastBox?.inset>0 ||
+      document.activeElement?.matches(editor) || document.documentElement.classList.contains('editing-field'))return;
     const end=dialog.getBoundingClientRect().height;
     if(Math.abs(start-end)<5)return;
     const motion=dialog.animate([{height:start+'px'},{height:end+'px'}],{duration:165,easing:'cubic-bezier(.2,.8,.2,1)'});

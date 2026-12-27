@@ -1,19 +1,67 @@
+import {gifMode,gifSwitch,toggleGifs,clubIcon,clubNav,clubTitle,clubModes,petAction,pocketPanel,charms,layoutButton,layoutMode,toggleLayout} from './club.mjs';
 import {watchViewport,refreshViewport,present,dismiss,bindDialog,animatePage,beforeSheetChange} from './viewport.mjs';
 import {pixelIcon,companion,pixelMerch} from './pixels.mjs';
 import {renderShell} from './render-shell.mjs';
 import {PhotoCache} from './photo-cache.mjs';
-import {paginateLists,prepareQuantityInputs,resetListPages,pageMarkup,changePage} from './list-controls.mjs';
+import {paginateLists,prepareQuantityInputs,resetListPages,pageMarkup,changePage,pageWindow} from './list-controls.mjs';
 import {albumPhotos,matchesSecretCode,albumIndex} from './easter-egg.mjs';
 import {readAppearance,saveAppearance,applyAppearance} from './appearance.mjs';
 let appearance=readAppearance();
-import {uid,clone,today,roundMoney,categories,blankPlan,emptyState,demoState,available,stockLevels,projection,validateState,saveEvent,soldCounts,makeSale,sellEvent,transferShelf,sellShelf,shelfReport,addStock,deleteItem,deleteEvent,bundleLimits,mergeParts,deleteShelf,setPlanQuantity,sortedInventory,remainingSales,finishEventByRemaining} from './domain.mjs';
+const yunaKey='tvoy-merch-yuna-3d';
+let yuna3D=!navigator.connection?.saveData;
+try{
+ const choice=localStorage.getItem(yunaKey);
+ if(choice!==null)yuna3D=choice==='on';
+}catch{}
+let portraitModule;
+const portraitArt='<img class="header-yuna" decoding="async" src="./assets/yuna-portrait.webp" alt="">';
+function yunaPortrait(){
+ if(!yuna3D||!globalThis.customElements||!globalThis.IntersectionObserver||!globalThis.ResizeObserver)return portraitArt;
+ portraitModule??=import('./yuna.mjs').catch(()=>{
+  portraitModule=null;
+  document.querySelector('yuna-portrait')?.dispatchEvent(new Event('yuna-unavailable',{bubbles:true}));
+ });
+ return '<yuna-portrait></yuna-portrait>';
+}
+function showYuna(){
+ if(!app.querySelector('yuna-portrait')){
+  setSheet('Юна','<img class="yuna-art" src="./assets/yuna-portrait.webp" width="1536" height="1024" alt="Юна в белом платье показывает знак победы">');
+  return;
+ }
+ setSheet('Юна',`<yuna-viewer>
+  <div class="yuna-stage">
+   <canvas tabindex="0" role="img" aria-label="Юна в 3D. Вращай модель перетаскиванием или стрелками. Home возвращает исходный ракурс."></canvas>
+   <span role="status">Загружаю Юну…</span>
+  </div>
+  <div class="yuna-controls">
+   <button type="button" class="icon-btn" data-turn="left" aria-label="Повернуть влево">${icon('back',20)}</button>
+   <button type="button" class="yuna-reset" data-turn="reset">Исходный ракурс</button>
+   <button type="button" class="icon-btn" data-turn="right" aria-label="Повернуть вправо">${icon('back',20)}</button>
+  </div>
+ </yuna-viewer>`);
+}
+// A failed load is the only automatic fallback. Keep it stable on tab changes.
+document.addEventListener('yuna-unavailable',()=>{
+ yuna3D=false;
+ const portrait=app.querySelector('yuna-portrait');
+ if(portrait)portrait.outerHTML=portraitArt;
+ app.querySelector('.yuna-switch')?.setAttribute('aria-checked','false');
+ if(sheet.querySelector('yuna-viewer'))showYuna();
+});
+function yunaSwitch(){
+ return `<button type="button" class="appearance-toggle yuna-switch" role="switch" aria-checked="${yuna3D}" data-action="yuna-toggle"><span><strong>Юна в 3D</strong><small>Нажми на Юну в шапке, чтобы покрутить модель</small></span><span class="switch-track" aria-hidden="true"><i></i></span></button>`;
+}
+import {uid,clone,today,roundMoney,categories,blankPlan,emptyState,demoState,available,stockLevels,projection,validateState,saveEvent,soldCounts,makeSale,sellEvent,transferShelf,sellShelf,shelfReport,addStock,deleteItem,deleteEvent,bundleLimits,mergeParts,deleteShelf,setPlanQuantity,sortedInventory,inventoryGroups,remainingSales,finishEventByRemaining} from './domain.mjs';
 import {loadState,saveState,getPhoto,setPhoto,getPhotos,compressPhoto,blobDataURL} from './storage.mjs';
 
 import {telegramProfile,initializeWorkspace,recordWorkspaceChanges} from './collaboration.mjs';
 
 const app=document.querySelector('#app'),sheet=document.querySelector('#sheet');
 const goalNames={market:'Расходы на участие',all:'Выйти в ноль',plus:'Получить прибыль'};
-let personalSnapshot=null;
+let personalSnapshot=null,summaryObserver;
+const backupKey='tvoy-merch-backup-time-v1';
+let preparedAt='',demoPreparedAt='',exporting=false;
+try{preparedAt=localStorage.getItem(backupKey)||'';}catch{}
 let isDemo=new URLSearchParams(location.search).get('demo')==='1';
 let state,itemsById,uiStock,uiDraftStock,numberFrame=null,view='inventory',calcOpen=false,detailPage={},settingsReturn={view:'inventory',scroll:0},placesTab='markets',eventFilter='all',search='',categoryFilter='',inventorySort='name',busy=false,storageReadOnly=false,saveTimer,toastTimer,photoCache=new PhotoCache(id=>readPhoto(id)),demoPhotos=new Map(),reportMonth=today().slice(0,7);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -55,37 +103,60 @@ function applyTheme(){const dark=state.settings.theme==='dark';document.document
 function persistDraft(){if(storageReadOnly)return;clearTimeout(saveTimer);state.updatedAt=Date.now();if(!isDemo)saveTimer=setTimeout(()=>saveState(state).catch(e=>toast(e.message)),220);}
 async function commit(fn,message){if(storageReadOnly)throw new Error('Ошибка загрузки. Для сохранения восстанови копию в настройках.');if(busy)return false;busy=true;clearTimeout(saveTimer);try{const next=clone(state);const result=await fn(next);next.updatedAt=Date.now();recordWorkspaceChanges(state,next);validateState(next);if(!isDemo)await saveState(next);state=next;render();if(message)toast(message);return result??true;}finally{busy=false;}}
 function navigate(next,position=0){if(next==='settings'&&view!=='settings')settingsReturn={view,scroll:window.scrollY};window.scrollTo({top:0,left:0,behavior:'instant'});view=next;render();animatePage(app.querySelector('#main'));if(position>0){window.scrollTo({top:position,left:0,behavior:'instant'});}haptic();}
-function heading(title,action=''){return `<div class="page-heading"><h1>${esc(title)}${appearance==='retro'?companion(view):''}</h1>${action}</div>`;}
+function heading(title,action=''){if(appearance==='retro')return clubTitle(esc(title),action);return `<div class="page-heading"><h1>${esc(title)}</h1>${action}</div>`;}
 function stat(label,value,cls=''){return `<div><div class="stat-label">${label}</div><div class="stat-value ${cls}">${value}</div></div>`;}
 function empty(iconName,title,description,buttons=''){return `<div class="card empty-state">${art(iconName==='box'?'team':iconName==='calendar'?'yuna-happy':iconName==='shelf'?'yuna-mop':'yuna-surprised','empty-art')}<h2>${title}</h2><p>${description}</p><div class="empty-actions">${buttons}</div></div>`;}
 function sectionCover(title,kind,action=''){
  return heading(title,action);
 }
-function desktopNav(){return `<nav class="desk-nav" aria-label="Разделы приложения">${[['inventory','box','Мерч','Запасы и товары'],['calc','calc','Расчёт','Цены на маркет'],['places','calendar','Площадки','Маркеты и полки']].map(([v,i,l,h])=>`<button data-action="nav" data-view="${v}" class="${view===v?'active':''}" ${view===v?'aria-current="page"':''}><span class="desk-nav-icon">${pixelIcon(v)}</span><span><strong>${l}</strong><small>${h}</small></span><span class="nav-arrow" aria-hidden="true">›</span></button>`).join('')}</nav>`;}
+function clubGuide(){
+ return `<button class="club-guide" data-action="show-welcome" aria-label="Кей: давай покажу, что здесь есть. Открыть знакомство"><img src="./assets/kei-chibi.webp" alt="" class="rail-guide-kei" loading="lazy" decoding="async"><span>${charms()}<strong>Кей</strong>Давай покажу,<br>что здесь есть →</span></button>`;
+}
 function desktopWidgets(){
  const now=new Date(),year=now.getFullYear(),month=now.getMonth(),day=now.getDate();
  const offset=(new Date(year,month,1).getDay()+6)%7,days=new Date(year,month+1,0).getDate();
- const active=state.events.filter(e=>e.status!=='completed');
- const upcoming=active.filter(e=>e.date&&e.date>=today()).sort((a,b)=>a.date.localeCompare(b.date))[0];
- const marked=new Set(active.filter(e=>e.date?.startsWith(`${year}-${String(month+1).padStart(2,'0')}-`)).map(e=>Number(e.date.slice(-2))));
- return `<aside class="desk-widgets" aria-label="Календарь и данные"><section class="desk-widget calendar-widget"><h2 class="window-caption">${icon('calendar',16)} Календарь</h2><div class="calendar-month">${new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric'}).format(now)}</div><div class="mini-calendar" aria-label="Текущий месяц">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="weekday">${d}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(offset)}${Array.from({length:days},(_,i)=>`<span class="calendar-day ${i+1===day?'today':''} ${marked.has(i+1)?'has-market':''}" ${i+1===day?'aria-current="date"':''}>${i+1}</span>`).join('')}</div><p class="calendar-legend"><i></i> День маркета</p></section><section class="desk-widget next-widget"><h2 class="window-caption">${icon('pin',16)} Ближайший маркет</h2>${upcoming?`<button class="upcoming-card" data-action="event-detail" data-id="${esc(upcoming.id)}"><strong>${esc(upcoming.name)}</strong><span>${esc(fmtDate(upcoming.date))}</span>${icon('arrow',18)}</button>`:`<div class="widget-body"><p>Пока не запланирован</p><button class="text-btn" data-action="new-market">${icon('plus',15)} Добавить маркет</button></div>`}</section><section class="desk-widget backup-widget"><h2 class="window-caption">${icon('download',16)} Твои данные</h2><div class="widget-body backup-illustrated">${art('neli-computer')}<p>Сохрани копию после закупок и маркетов.</p><button class="button secondary full" data-action="export">Сохранить копию</button></div></section><a class="desktop-stamp" href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer"><strong>солянка+</strong><span>идеи · вопросы · баги ↗</span></a></aside>`;
+ const date=today(),prefix=date.slice(0,8),marked=new Set();
+ let upcoming;
+ for(const event of state.events){
+  if(event.status==='completed'||!event.date)continue;
+  if(event.date>=date&&(!upcoming||event.date<upcoming.date))upcoming=event;
+  if(event.date.startsWith(prefix))marked.add(Number(event.date.slice(-2)));
+ }
+ return `<aside class="club-side" aria-label="Помощник и календарь"><div class="club-rail">${pocketPanel()}<section class="desk-widget calendar-widget"><h2 class="window-caption">${icon('calendar',16)} Календарь</h2><div class="calendar-month">${new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric'}).format(now)}</div><div class="mini-calendar" aria-label="Текущий месяц">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="weekday">${d}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(offset)}${Array.from({length:days},(_,i)=>`<span class="calendar-day ${i+1===day?'today':''} ${marked.has(i+1)?'has-market':''}" ${i+1===day?'aria-current="date"':''}>${i+1}</span>`).join('')}</div><p class="calendar-legend"><i></i> День маркета</p></section></div><div class="club-tools"><section class="desk-widget next-widget"><h2 class="window-caption">${icon('pin',16)} Ближайший маркет</h2>${upcoming?`<button class="upcoming-card" data-action="event-detail" data-id="${esc(upcoming.id)}"><strong>${esc(upcoming.name)}</strong><span>${esc(fmtDate(upcoming.date))}</span>${icon('arrow',18)}</button>`:`<div class="widget-body"><p>Пока не запланирован</p><button class="text-btn" data-action="new-market">${icon('plus',15)} Добавить маркет</button></div>`}</section><section class="desk-widget backup-widget"><h2 class="window-caption">${icon('download',16)} Твои данные</h2><div class="widget-body backup-illustrated">${art('neli-computer')}<p>Сохрани копию после закупок и маркетов.</p>${backupTime()}<button class="button secondary full" data-action="export">Сохранить копию</button></div></section>${clubGuide()}<div class="club-post">${secretCodeForm('rail')}<a class="desktop-stamp" href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer"><strong>солянка+</strong><span>идеи · вопросы · баги ↗</span></a></div></div></aside>`;
 }
 
 function render(){
  if(numberFrame!==null){cancelAnimationFrame(numberFrame);numberFrame=null;}
- applyAppearance(appearance);itemsById=new Map(state.inventory.map(i=>[i.id,i]));uiStock=stockLevels(state);uiDraftStock=state.editingId?stockLevels(state,state.editingId):uiStock;applyTheme();
+ applyAppearance(appearance);itemsById=new Map(state.inventory.map(i=>[i.id,i]));uiStock=stockLevels(state,null,view==='inventory');uiDraftStock=state.editingId?stockLevels(state,state.editingId):uiStock;applyTheme();
  const controls=`<button class="icon-btn" data-action="theme-toggle" aria-label="Переключить светлую и тёмную тему">${icon(document.documentElement.dataset.theme==='dark'?'sun':'moon',18)}</button><button class="icon-btn" data-action="toggle-settings" aria-label="${view==='settings'?'Закрыть настройки':'Настройки и резервные копии'}" aria-expanded="${view==='settings'}" aria-controls="main">${icon(view==='settings'?'close':'settings',20)}</button>`;
- const markup=appearance==='classic'?classicShell():`<div class="app-shell"><header class="topbar"><img loading="lazy" class="header-yuna" src="./assets/yuna-portrait.webp" alt="" aria-hidden="true"><img class="app-wordmark" fetchpriority="high" src="./assets/brand-main.webp" alt="«Твой Мерч»"><div class="topbar-right">${profileHeader()}${controls}</div></header><div class="desktop-layout ${view==='calc'&&calcOpen?'working-layout':''}"><aside class="desk-rail"><section class="desk-widget"><h2 class="window-caption">${icon('box',16)} Разделы</h2>${desktopNav()}</section><button class="rail-guide" data-action="show-welcome" aria-label="Кей: давай покажу, что здесь есть. Открыть знакомство"><img src="./assets/kei-chibi.webp" alt="" class="rail-guide-kei" loading="lazy" decoding="async"><span class="rail-guide-note"><strong>Кей</strong><span>Давай покажу,<br>что здесь есть <b aria-hidden="true">→</b></span></span></button>${secretCodeForm('rail')}</aside><main id="main" class="workspace-window" data-section="${view}"><div class="workspace-tools"><button class="text-btn demo-switch ${isDemo?'is-demo':''}" data-action="${isDemo?'exit-demo':'demo'}">${icon(isDemo?'close':'play',15)} ${isDemo?'Выйти из демо':'Демо-режим'}</button><button class="text-btn" data-action="show-welcome">${icon('info',16)} Знакомство</button></div>${view==='calc'?calculator():view==='inventory'?inventory():view==='places'?places():settings()}</main>${desktopWidgets()}</div>${siteFooter()}</div><nav class="bottom-nav" aria-label="Основная навигация">${[['inventory','box','Мерч'],['calc','calc','Расчёт'],['places','calendar','Площадки']].map(([v,i,l])=>`<button data-action="nav" data-view="${v}" class="${view===v?'active':''}" ${view===v?'aria-current="page"':''}>${pixelIcon(v)}<span>${l}</span></button>`).join('')}</nav>`;
+ const markup=appearance==='classic'?classicShell():`<div class="app-shell club" data-gifs="${gifMode()}">
+  <header class="club-sky">
+   <img class="app-wordmark" fetchpriority="high" src="./assets/brand-main.webp" alt="«Твой Мерч»">
+   <button type="button" class="yuna-preview" data-action="show-yuna" aria-haspopup="dialog" aria-label="Рассмотреть Юну" title="Рассмотреть Юну">
+    ${yunaPortrait()}
+    ${icon('search',22)}
+   </button>
+   <div class="club-account">${profileHeader()}${controls}</div>
+  </header>
+  ${clubNav(view,isDemo,icon)}
+  <div class="club-layout${view==='calc'&&calcOpen?' is-working':''}">
+   <main id="main" class="club-main" data-section="${view}">${view==='calc'?calculator():view==='inventory'?inventory():view==='places'?places():settings()}</main>
+   ${desktopWidgets()}
+  </div>
+  ${siteFooter()}
+ </div><nav class="bottom-nav candy-bottom" aria-label="Основная навигация">${[['inventory','Мерч'],['calc','Расчёт'],['places','Площадки']].map(([key,label])=>`<button data-action="nav" data-view="${key}" class="${view===key?'active':''}" ${view===key?'aria-current="page"':''}>${pixelIcon(key)}<span>${label}</span></button>`).join('')}</nav>`;
  renderShell(app,markup,appearance+':'+isDemo);
  if(appearance==='retro'&&!document.querySelector('.ambient-stars'))app.insertAdjacentHTML('beforebegin',`<div class="ambient-stars" aria-hidden="true">${Array.from({length:96},(_,i)=>`<span style="--star-x:${(i*37.19)%100}%;--star-y:${-15+(i*23.71)%112}%;--star-size:${18+(i%5)*5}px;--star-time:${16+(i%11)}s;--star-delay:-${(i*3.73)%27}s;--star-drift:${-16+(i%7)*6}px;--star-color:${['#f693cb','#ffe27b','#9fe5aa','#8bd6f6'][i%4]}">${i%4===0?'✧':'✦'}</span>`).join('')}</div>`);
  prepareInputs(app);hydratePhotos(app);refreshViewport();
+ if(categoryFilter)revealTab(app.querySelector('.merch-folders [aria-pressed=true]'));
+ observeSummary();
 }
 
 function secretCodeForm(place){return `<form class="secret-code-form secret-code-${place}" aria-label="Секретный код"><label><span>Введите код</span><span class="secret-code-entry"><input name="secret-code" type="text" maxlength="48" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="· · · · · ·" aria-label="Введите секретный код"><button type="submit" aria-label="Открыть по коду">${icon('arrow',18)}</button></span></label><p class="secret-code-error" role="status" aria-live="polite"></p></form>`;}
 function showChiikawa(value=0){
  const index=albumIndex(value),number=index+1;
  if(!sheet.open||!sheet.querySelector('.chiikawa-scene')){
-  setSheet('Секретный альбом',`<div class="chiikawa-scene"><p class="album-found">Код принят. Ты нашёл маленький секрет ♡</p><div class="polaroid-stack"><figure class="chiikawa-polaroid"><img id="chiikawa-photo" alt=""><figcaption><span>чикавик и грибочек ♡</span><span id="chiikawa-number"></span></figcaption></figure></div><nav class="album-navigation" aria-label="Листать фотографии"><button class="icon-btn" data-action="chiikawa-photo" data-value="${index-1}" aria-label="Предыдущая фотография">${icon('back',23)}</button><p id="chiikawa-counter" role="status" aria-live="polite" aria-atomic="true"></p><button class="icon-btn" data-action="chiikawa-photo" data-value="${index+1}" aria-label="Следующая фотография">${icon('arrow',23)}</button></nav><div class="chiikawa-film" role="group" aria-label="Кадры альбома">${albumPhotos.map((src,i)=>`<button type="button" data-action="chiikawa-photo" data-value="${i}" aria-label="Открыть фотографию ${i+1}" aria-pressed="false"><img src="${src}" alt="" loading="lazy" decoding="async"><span>${i+1}</span></button>`).join('')}</div></div>`);
+  setSheet('Секретный альбом',`<div class="chiikawa-scene"><p class="album-found">Код принят. Ты нашёл маленький секрет ♡</p><div class="polaroid-stack"><figure class="chiikawa-polaroid">${appearance==='retro'?pixelIcon('spark'):''}<img id="chiikawa-photo" alt=""><figcaption><span>чикавик и грибочек ♡</span><span id="chiikawa-number"></span></figcaption></figure></div><nav class="album-navigation" aria-label="Листать фотографии"><button class="icon-btn" data-action="chiikawa-photo" data-value="${index-1}" aria-label="Предыдущая фотография">${icon('back',23)}</button><p id="chiikawa-counter" role="status" aria-live="polite" aria-atomic="true"></p><button class="icon-btn" data-action="chiikawa-photo" data-value="${index+1}" aria-label="Следующая фотография">${icon('arrow',23)}</button></nav><div class="chiikawa-film" role="group" aria-label="Кадры альбома">${albumPhotos.map((src,i)=>`<button type="button" data-action="chiikawa-photo" data-value="${i}" aria-label="Открыть фотографию ${i+1}" aria-pressed="false"><img src="${src}" alt="" loading="lazy" decoding="async"><span>${i+1}</span></button>`).join('')}</div></div>`);
   sheet.classList.add('chiikawa-sheet');
  }
  const photo=sheet.querySelector('#chiikawa-photo');photo.src=albumPhotos[index];photo.alt=`Чикавики — фотография ${number} из ${albumPhotos.length}`;
@@ -110,14 +181,57 @@ document.addEventListener('submit',e=>{
  error.textContent='';input.removeAttribute('aria-invalid');input.value='';input.blur();showChiikawa();
 });
 
-function siteFooter(){return `<footer class="site-footer" data-view="${view}">${secretCodeForm('footer')}<a href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer">© солянка+ · 2026</a><span>Все права немножко защищены.</span></footer>`;}
+function siteFooter(){return `<footer class="site-footer" data-view="${view}">${secretCodeForm('footer')}${appearance==='retro'?'<div class="club-parade" aria-hidden="true"></div>':''}<a href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer">© солянка+ · 2026</a><span>Все права немножко защищены.</span></footer>`;}
 function utilityBar(){return `<div class="workspace-tools"><button class="text-btn" data-action="${isDemo?'exit-demo':'demo'}">${isDemo?'Выйти из демо':'Демо-режим'}</button><button class="text-btn" data-action="show-welcome">Знакомство</button></div>`;}
 function classicShell(){return `<div class="app-shell"><header class="topbar">${profileHeader()}<div class="topbar-right"><span class="local-status"><span class="status-dot"></span>${isDemo?'Демо без сохранения':'Данные на устройстве'}</span><button class="icon-btn" data-action="theme-toggle" aria-label="Переключить светлую и тёмную тему">${icon(document.documentElement.dataset.theme==='dark'?'sun':'moon',18)}</button><button class="icon-btn" data-action="toggle-settings" aria-label="${view==='settings'?'Закрыть настройки':'Настройки и резервные копии'}" aria-expanded="${view==='settings'}" aria-controls="main">${icon(view==='settings'?'close':'settings',20)}</button></div></header>${utilityBar()}<main id="main">${view==='calc'?calculator():view==='inventory'?inventory():view==='places'?places():settings()}</main>${siteFooter()}</div><nav class="bottom-nav" aria-label="Основная навигация">${[['inventory','box','Мерч'],['calc','calc','Расчёт'],['places','calendar','Площадки']].map(([v,i,l])=>`<button data-action="nav" data-view="${v}" class="${view===v?'active':''}" ${view===v?'aria-current="page"':''}>${icon(i)}<span>${l}</span></button>`).join('')}</nav>`;}
 
-function summary(p){const costs=p.costs+p.procurement,scale=Math.max(costs,p.revenue,1),covered=costs>0?Math.min(100,p.revenue/costs*100):100;return `<section class="card payoff-card" aria-label="Прогноз окупаемости"><div class="payoff-heading"><h2>Окупаемость</h2><button class="info-button" data-action="metrics-info" aria-label="Как считаем затраты и прибыль">${icon('info',20)}</button></div><div class="payoff-values"><div><span>Затраты</span><strong>${money(costs)}</strong></div><div><span>Выручка</span><strong class="blue-text">${money(p.revenue)}</strong></div><div><span>Прибыль</span><strong class="${p.cash>=0?'positive':'negative'}">${money(p.cash)}</strong></div></div><div class="payoff-track" role="img" aria-label="Покрыто ${Math.round(covered)}% затрат"><span style="width:${Math.min(100,p.revenue/scale*100)}%" class="${p.cash>=0?'covered':''}"></span><i style="left:clamp(2px,${costs/scale*100}%,calc(100% - 2px))"></i></div><p class="payoff-caption">${p.total?(p.cash>=0?'Затраты покрыты':`До окупаемости ${money(-p.cash)}`):'Добавь мерч для расчёта'}</p></section>`;}
+function payoffNumbers(p){
+ const costs=p.costs+p.procurement;
+ const scale=Math.max(costs,p.revenue,1);
+ const covered=costs>0?Math.min(100,Math.floor(p.revenue/costs*100+1e-8)):(p.total?100:0);
+ const caption=!p.total?'Добавь мерч для расчёта':p.cash<0?`До окупаемости ${money(-p.cash)}`:p.cash>0?`Прибыль +${money(p.cash)}`:'Затраты покрыты';
+ return {costs:money(costs),revenue:money(p.revenue),cash:money(p.cash),sign:p.cash>=0?'positive':'negative',caption,
+  percent:p.total?covered+'%':'',label:`Покрыто ${covered}% затрат`,width:Math.min(100,p.revenue/scale*100)+'%',
+  bar:p.cash>=0?'covered':'',marker:`clamp(2px,${costs/scale*100}%,calc(100% - 2px))`};
+}
+function summary(p){
+ const m=payoffNumbers(p);
+ return `<section class="card payoff-card" aria-label="Прогноз окупаемости">
+ <div class="payoff-heading"><h2>Окупаемость</h2><button class="info-button" data-action="metrics-info" aria-label="Как считаем затраты и прибыль">${icon('info',20)}</button></div>
+ <div class="payoff-values"><div><span>Затраты</span><strong>${m.costs}</strong></div><div><span>Выручка</span><strong class="blue-text">${m.revenue}</strong></div><div><span>Прибыль</span><strong class="${m.sign}">${m.cash}</strong></div></div>
+ <div class="payoff-track" role="img" aria-label="${m.label}"><span style="width:${m.width}" class="${m.bar}"></span><i style="left:${m.marker}"></i></div>
+ <p class="payoff-caption"><span>${m.caption}</span><b>${m.percent}</b></p></section>`;
+}
+function observeSummary(){
+ // Let the heading and values scroll away naturally. Only the meter sticks.
+ summaryObserver?.disconnect();summaryObserver=null;
+ const box=app.querySelector('.simple-calculator>#summary,.pro-layout .summary-column');
+ if(!box||!globalThis.ResizeObserver)return;
+ const track=box.querySelector('.payoff-track');
+ if(!track)return;
+ summaryObserver=new ResizeObserver(()=>{
+  const fold=Math.max(0,Math.floor(track.getBoundingClientRect().top-box.getBoundingClientRect().top)-9);
+  box.style.setProperty('--fold',fold+'px');
+ });
+ summaryObserver.observe(box);
+}
+function refreshSummary(el,p){
+ // Avoid building HTML while a slider is dragged. Keep the existing bar and focus.
+ const m=payoffNumbers(p);
+ const fields=el.querySelectorAll('.payoff-values strong,.payoff-caption span,.payoff-caption b');
+ [m.costs,m.revenue,m.cash,m.caption,m.percent].forEach((value,i)=>{
+  if(value!==fields[i].textContent)fields[i].textContent=value;
+ });
+ fields[2].className=m.sign;
+ const track=el.querySelector('.payoff-track');
+ track.setAttribute('aria-label',m.label);
+ track.firstElementChild.style.width=m.width;
+ track.firstElementChild.className=m.bar;
+ track.lastElementChild.style.left=m.marker;
+}
 function art(name,cls=''){return `<img class="illustration ${cls}" src="./assets/${name}.webp" alt="" loading="lazy" decoding="async">`;}
 function stockCard(item,qty,max,attrs='',limitLabel='доступно'){
- return `<article class="stock-choice ${qty>0?'selected':''}" data-choice="${esc(item.id)}"><button type="button" class="stock-picture" data-counter-toggle aria-label="${qty?'Убрать':'Выбрать'} ${esc(item.name)}" aria-pressed="${qty>0}" ${max<1?'disabled':''}>${thumb(item)}<span class="choice-check">${icon('check',18)}</span></button><h3>${esc(item.name)}</h3><p class="stock-limit">${max} шт. ${esc(limitLabel)}</p><div class="quantity-control"><button type="button" data-counter="-1" aria-label="Уменьшить: ${esc(item.name)}" ${qty<=0?'disabled':''}>−</button><input aria-label="Количество: ${esc(item.name)}" type="number" inputmode="numeric" min="0" max="${max}" step="1" value="${qty}" ${attrs}><button type="button" data-counter="1" aria-label="Увеличить: ${esc(item.name)}" ${qty>=max?'disabled':''}>+</button></div></article>`;
+ return `<article class="stock-choice ${qty>0?'selected':''}" data-choice="${esc(item.id)}"><button type="button" class="stock-picture" data-counter-toggle aria-label="${qty?'Убрать':'Выбрать'} ${esc(item.name)}" aria-pressed="${qty>0}" ${max<1&&!qty?'disabled':''}>${thumb(item)}<span class="choice-check">${icon('check',18)}</span></button><h3>${esc(item.name)}</h3><p class="stock-limit">${max} шт. ${esc(limitLabel)}</p><div class="quantity-control"><button type="button" data-counter="-1" aria-label="Уменьшить: ${esc(item.name)}" ${qty<=0?'disabled':''}>−</button><input aria-label="Количество: ${esc(item.name)}" type="number" inputmode="numeric" min="0" max="${max}" step="1" value="${qty}" ${attrs}><button type="button" data-counter="1" aria-label="Увеличить: ${esc(item.name)}" ${qty>=max?'disabled':''}>+</button></div></article>`;
 }
 function stockPage(){
  const selected=new Map(state.draft.lines.map(l=>[l.itemId,l.qty]));
@@ -138,6 +252,7 @@ function pricesPage(p){
 function resultPrices(p){return `<section class="section"><h2>Цены на маркет</h2><div data-paged="calc:result">${pricesPage(p)}</div><p class="sheet-description" id="calc-note">${calcNote(p)}</p></section>`;}
 function calculator(){
  const plan=state.draft,step=Math.max(0,Math.min(Number.isInteger(plan.uiStep)?plan.uiStep:0,3));
+ if(!calcOpen&&appearance==='retro')return heading('Расчёт')+clubModes(plan.lines.length,icon);
  if(!calcOpen)return `${sectionCover('Калькулятор стоимости','calc')}<div class="calculator-intro"><h2>Выбери режим</h2><div class="mode-choices"><button class="mode-choice" data-action="enter-calc" data-value="simple"><span class="mode-choice-icon"><svg aria-hidden="true" viewBox="0 0 72 72" class="mode-device"><rect x="8" y="7" width="56" height="56" rx="10" fill="#679e85" stroke="#44745e" stroke-width="2"/><rect x="10" y="9" width="52" height="49" rx="8" fill="#c7e8d4"/><path d="M15 14h42" stroke="#fff" stroke-width="3" stroke-linecap="round"/><rect x="17" y="21" width="38" height="25" rx="3" fill="#436258"/><rect x="20" y="24" width="32" height="19" rx="2" fill="#edf8ce"/><path d="m28 34 5 5 11-11" stroke="#50855d" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="25" cy="53" r="3" fill="#fff"/><path d="M35 53h14" stroke="#739984" stroke-width="3" stroke-linecap="round"/></svg></span><span><strong>Простой</strong><small>Подберём цены по твоей цели</small></span>${icon('arrow',22)}</button><button class="mode-choice" data-action="enter-calc" data-value="pro"><span class="mode-choice-icon blue"><svg aria-hidden="true" viewBox="0 0 72 72" class="mode-device"><rect x="12" y="5" width="48" height="62" rx="8" fill="#7395bf" stroke="#4c6791" stroke-width="2"/><rect x="14" y="7" width="44" height="55" rx="6" fill="#d6e7fc"/><path d="M19 11h34" stroke="#fff" stroke-width="3" stroke-linecap="round"/><rect x="20" y="17" width="32" height="15" rx="2" fill="#455b71"/><rect x="22" y="19" width="28" height="11" rx="1" fill="#d6efbf"/><path d="M39 22h3v5h-3m7-5h3v5h-3" stroke="#55744e" stroke-width="2" fill="none"/><path d="M22 40h4m8 0h4m8 0h4M22 49h4m8 0h4m8 0h4M22 58h4m8 0h4" stroke="#88a4c8" stroke-width="6" stroke-linecap="round"/><path d="M48 48v10" stroke="#e68ba5" stroke-width="7" stroke-linecap="round"/></svg></span><span><strong>Про</strong><small>Свои цены и расчёт на одном экране</small></span>${icon('arrow',22)}</button></div>${plan.lines.length?'<p class="sheet-description">Оба режима используют текущий черновик.</p>':''}</div>`;
  const p=plan.mode==='pro'||step!==0?projection(plan):null;
  const top=`${heading(plan.mode==='simple'?'Простой расчёт':'Про-калькулятор')}<div class="calc-toolbar"><button class="text-btn" data-action="calc-home">${icon('back',18)} Выбрать режим</button><button class="text-btn" data-action="reset-draft">Начать заново</button></div>${state.editingId?`<p class="saved-edit">Маркет: ${esc(state.events.find(e=>e.id===state.editingId)?.name)}</p>`:''}`;
@@ -156,7 +271,7 @@ function calcNote(p){
  if(p.bundles.some(b=>b.clamped))note+=' Продажи наборов ограничены общим прогнозом.';
  return note;
 }
-function planLine(line){const ceiling=Math.max(1000,line.cost*6,Math.ceil(line.price/100)*100);return `<article class="card manual-price-card"><div class="manual-price-heading">${thumb(itemsById.get(line.itemId)||line)}<span><strong>${esc(line.name)}</strong><small>${line.qty} шт. с собой</small></span></div><div class="form-grid"><label class="field"><span>Себестоимость, ₽/шт.</span><input aria-label="Себестоимость в расчёте: ${esc(line.name)}" type="number" min="0" max="1000000000" step="0.01" value="${line.cost}" data-change="line-cost" data-id="${esc(line.itemId)}"></label><label class="field"><span>Цена продажи, ₽/шт.</span><input aria-label="Точная цена: ${esc(line.name)}" type="number" min="0" max="1000000000" step="0.01" value="${line.price}" data-change="line-price" data-id="${esc(line.itemId)}"></label></div><input type="range" aria-label="Цена продажи: ${esc(line.name)}" min="0" max="${ceiling}" step="10" value="${line.price}" data-live="price" data-id="${esc(line.itemId)}" style="--range-pct:${line.price/ceiling*100}%"></article>`;}
+function planLine(line){const ceiling=Math.max(1000,line.cost*6,Math.ceil(line.price/100)*100);return `<article class="card manual-price-card"><div class="manual-price-heading">${thumb(itemsById.get(line.itemId)||line)}<span><strong>${esc(line.name)}</strong><small><span data-qty-for="${esc(line.itemId)}">${line.qty}</span> шт. с собой</small></span></div><div class="form-grid"><label class="field"><span>Себестоимость, ₽/шт.</span><input aria-label="Себестоимость в расчёте: ${esc(line.name)}" type="number" min="0" max="1000000000" step="0.01" value="${line.cost}" data-change="line-cost" data-id="${esc(line.itemId)}"></label><label class="field"><span>Цена продажи, ₽/шт.</span><input aria-label="Точная цена: ${esc(line.name)}" type="number" min="0" max="1000000000" step="0.01" value="${line.price}" data-change="line-price" data-id="${esc(line.itemId)}"></label></div><input type="range" aria-label="Цена продажи: ${esc(line.name)}" min="0" max="${ceiling}" step="10" value="${line.price}" data-live="price" data-id="${esc(line.itemId)}" style="--range-pct:${line.price/ceiling*100}%"></article>`;}
 function promoCard(bundle){return `<article class="card promo-card visual-bundle" data-bundle="${esc(bundle.id)}"><button class="bundle-picture" data-action="promo" data-id="${esc(bundle.id)}" aria-label="Изменить набор ${esc(bundle.name)}"><span class="bundle-thumbs">${bundle.parts.slice(0,4).map(part=>`<span>${thumb(itemsById.get(part.itemId)||{})}<b>×${part.qty}</b></span>`).join('')}</span></button><h3>${esc(bundle.name)}</h3><p>${money(bundle.price)} за набор</p><button class="button secondary full" data-action="promo" data-id="${esc(bundle.id)}">Изменить набор</button><p class="bundle-forecast">В прогнозе <span data-bundle-count="${esc(bundle.id)}">${bundle.count}</span> из ${bundle.count===undefined?0:(state.draft.promos.find(b=>b.id===bundle.id)?.count||0)} наборов</p></article>`;}
 function scheduleNumbers(){if(numberFrame===null)numberFrame=requestAnimationFrame(()=>{numberFrame=null;updateNumbers();});}
 function updateNumbers(p){
@@ -164,38 +279,61 @@ function updateNumbers(p){
   if(view!=='calc')return;
   p??=projection(state.draft);
   const lines=new Map(p.lines.map(line=>[line.itemId,line]));
-  const el=document.querySelector('#summary');if(el)el.innerHTML=summary(p);
+  const el=document.querySelector('#summary');if(el)refreshSummary(el,p);
   const out=document.querySelector('#percent-output');if(out)out.textContent=state.draft.sellPercent+'%';
   const sold=document.querySelector('#sold-output');if(sold)sold.textContent=`${p.sold} из ${p.total} шт.`;
   for(const e of document.querySelectorAll('[data-price-for]')){const line=lines.get(e.dataset.priceFor);if(line)e.textContent=money(line.price);}
   for(const e of document.querySelectorAll('[data-sold-for]')){const line=lines.get(e.dataset.soldFor);if(line)e.textContent=line.sold;}
-  for(const e of document.querySelectorAll('[data-cost-for]')){const line=lines.get(e.dataset.costFor);if(line)e.textContent=money(line.cost);}
+  for(const e of document.querySelectorAll('[data-qty-for]')){
+    const line=lines.get(e.dataset.qtyFor);
+    if(line&&e.textContent!==String(line.qty))e.textContent=String(line.qty);
+  }
   for(const e of document.querySelectorAll('[data-live=price]')){const line=lines.get(e.dataset.id);if(line&&e!==document.activeElement){e.max=Math.max(Number(e.max),Math.ceil(line.price/100)*100);e.value=line.price;e.style.setProperty('--range-pct',line.price/Number(e.max)*100+'%');}}
-  for(const b of p.bundles){
-    const forecast=document.querySelector(`[data-bundle-count="${b.id}"]`);if(forecast)forecast.textContent=b.count;
-    const number=document.querySelector(`[data-change="promo-count"][data-id="${b.id}"]`),range=document.querySelector(`[data-live="promo"][data-id="${b.id}"]`);
-    if(number){number.max=b.max;if(number!==document.activeElement)number.value=b.count;}
-    if(range){range.max=b.max;range.value=b.count;range.style.setProperty('--range-pct',(b.max?b.count/b.max*100:0)+'%');const label=range.closest('.promo-card').querySelector('.range-meta');if(label)label.innerHTML=`<span>0 наборов</span><span>до ${b.max} по прогнозу</span>`;}
+  if(p.bundles.length){
+    const counts=new Map(p.bundles.map(b=>[b.id,b.count]));
+    for(const node of document.querySelectorAll('[data-bundle-count]'))node.textContent=counts.get(node.dataset.bundleCount)??0;
   }
   for(const e of document.querySelectorAll('[data-expense-total]'))e.textContent=money(p.costs);
-  for(const id of ['calc-note','mobile-note']){const n=document.getElementById(id);if(n)n.textContent=calcNote(p);}
+  const note=document.getElementById('calc-note');if(note)note.textContent=calcNote(p);
 }
-function inventory(){const total=state.inventory.reduce((n,i)=>n+i.qty,0),free=state.inventory.reduce((n,i)=>n+freeStock(i.id),0),value=state.inventory.reduce((n,i)=>n+i.qty*i.cost,0);return `${sectionCover('Мои запасы','inventory',state.inventory.some(i=>!i.archived)?`<button class="button" data-action="new-item">${icon('plus',17)} Добавить <span class="long-label">мерч</span></button>`:'')}${!state.inventory.some(i=>!i.archived)?empty('box','Нет товаров','Добавь мерч, количество и себестоимость за штуку.',`<button class="button" data-action="new-item">${icon('plus',16)} Добавить товар</button>`):`<div class="inventory-overview">${[['В наличии, шт.',total],['Свободно, шт.',free],['Стоимость остатка',money(value)]].map(([l,v])=>`<div class="overview-stat"><div class="stat-value">${v}</div><div class="stat-label">${l}</div></div>`).join('')}</div><div class="toolbar"><label class="searchbox">${icon('search',17)}<input id="inventory-search" placeholder="Поиск мерча" aria-label="Поиск товаров" value="${esc(search)}"></label><button class="button secondary filter-button" data-action="inventory-options">Фильтр и сортировка</button></div><div data-paged="inventory:items">${inventoryPage()}</div>`}`;}
+function inventoryTabs(){
+ if(appearance!=='retro')return '';
+ const groups=inventoryGroups(state.inventory,categoryFilter);
+ if(groups.length<3&&!categoryFilter)return '';
+ const labels=new Map([['','Все'],['Брелок','Брелки'],['Стенд','Стенды'],['Значок','Значки'],['Стикер','Стикеры'],['Стикерпак','Стикерпаки'],['Открытка','Открытки'],['Принт','Принты']]);
+ return `<div class="merch-folders" role="group" aria-label="Быстрый выбор вида мерча">${groups.map(({category,count})=>`<button type="button" data-action="quick-category" data-value="${esc(category)}" aria-pressed="${category===categoryFilter}">${esc(labels.get(category)||category)} <span>${count}</span></button>`).join('')}</div>`;
+}
+function inventory(){
+ let total=0,free=0,value=0,hasItems=false;
+ for(const item of state.inventory){
+  if(item.archived)continue;
+  hasItems=true;total+=item.qty;free+=freeStock(item.id);value+=item.qty*item.cost;
+ }
+ if(!hasItems){categoryFilter='';search='';}
+ return `${sectionCover('Мои запасы','inventory',hasItems?`<button class="button" data-action="new-item">${icon('plus',17)} Добавить <span class="long-label">мерч</span></button>`:'')}${!hasItems?empty('box','Нет товаров','Добавь мерч, количество и себестоимость за штуку.',`<button class="button" data-action="new-item">${icon('plus',16)} Добавить товар</button>`):`<div class="inventory-overview">${[['В наличии, шт.',total,'box'],['Свободно, шт.',free,'free'],['Стоимость остатка',money(value),'coin']].map(([l,v,k])=>`<div class="overview-stat">${appearance==='retro'?clubIcon(k):''}<div class="stat-value${appearance==='retro'&&String(v).length>8?' is-long':''}">${v}</div><div class="stat-label">${l}</div></div>`).join('')}</div><div class="toolbar"><label class="searchbox">${icon('search',17)}<input id="inventory-search" placeholder="Поиск мерча" aria-label="Поиск товаров" value="${esc(search)}"></label><button class="button secondary filter-button" data-action="inventory-options">${appearance==='retro'?'<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4h18M1 10h18M1 16h18"/><path stroke-width="4" d="M6 1v6m8 0v6m-7 0v6"/></svg>':''}<span>Фильтр и сортировка</span></button>${appearance==='retro'?layoutButton():''}</div>${inventoryTabs()}<div data-paged="inventory:items">${inventoryPage()}</div>`}`;}
+function revealTab(tab){
+ if(!tab)return;
+ const row=tab.parentElement;
+ if(row.scrollWidth<=row.clientWidth)return;
+ const left=tab.offsetLeft,right=left+tab.offsetWidth;
+ if(left<row.scrollLeft||right>row.scrollLeft+row.clientWidth)row.scrollLeft=left-(row.clientWidth-tab.offsetWidth)/2;
+}
 function inventoryPage(){
  const items=sortedInventory(state.inventory,{search,category:categoryFilter,sort:inventorySort});
  const {cards,nav}=pageMarkup('inventory:items',items,inventoryCard,'<div class="muted small">Ничего не найдено.</div>');
- return `<div class="inventory-grid" id="inventory-grid" data-windowed>${cards}</div>${nav}`;
+ return `<div class="inventory-grid" id="inventory-grid" data-layout="${appearance==='retro'?layoutMode():'grid'}" data-windowed>${cards}</div>${nav}`;
 }
 function swapList(region,move=false){
  const key=region.dataset.paged;
  if(key==='calc:stock') region.innerHTML=stockPage();
+ else if(key.startsWith('places:')) region.innerHTML=placesPage();
  else if(key==='inventory:items') region.innerHTML=inventoryPage();
  else region.innerHTML=pricesPage(projection(state.draft));
  prepareInputs(region);
  hydratePhotos(region);
  if(!move)return;
  const rect=region.getBoundingClientRect();
- const sticky=document.querySelector('.pro-layout .summary-column');
+ const sticky=document.querySelector('.simple-calculator>#summary,.pro-layout .summary-column');
  const ceiling=sticky&&getComputedStyle(sticky).position==='sticky'&&sticky.getBoundingClientRect().right>rect.left+1?sticky.getBoundingClientRect().bottom:parseFloat(getComputedStyle(document.querySelector('.app-shell')).paddingTop)||0;
  if(rect.top<ceiling)window.scrollBy({top:rect.top-ceiling-10,behavior:'instant'});
  animatePage(region.firstElementChild);
@@ -207,11 +345,48 @@ document.addEventListener('click',event=>{
  changePage(region.dataset.paged,Number(button.dataset.listPage));
  swapList(region,true);
 });
-function inventoryCard(item){const free=freeStock(item.id),held=item.qty-free;return `<article class="card inventory-tile"><button class="inventory-open" data-action="item-menu" data-id="${esc(item.id)}" aria-label="Открыть товар ${esc(item.name)}">${thumb(item)}<h3>${esc(item.name)}</h3><strong>${item.qty} шт.</strong><span class="stock-status" data-empty="${!free}">${free} свободно${held>0?` · ${held} занято`:''}</span><small>Себестоимость ${money(item.cost)} / шт.</small></button></article>`;}
-function places(){const list=placesTab==='markets'?state.events.filter(e=>eventFilter==='all'||(eventFilter==='completed'?e.status==='completed':e.status!=='completed')):state.shelves;return `${sectionCover('Площадки','places',(placesTab==='markets'?state.events.length:state.shelves.length)?`<button class="button" data-action="${placesTab==='markets'?'new-market':'new-shelf'}">${icon('plus',16)} ${placesTab==='markets'?'Маркет':'Полка'}</button>`:'')}<div class="segmented place-tabs"><button class="${placesTab==='markets'?'active':''}" data-action="places-tab" data-value="markets">Маркеты <span class="reduced">${state.events.length}</span></button><button class="${placesTab==='shelves'?'active':''}" data-action="places-tab" data-value="shelves">Полки <span class="reduced">${state.shelves.length}</span></button></div>${placesTab==='markets'&&state.events.length?`<div class="filter-row">${[['all','Все'],['active','Активные'],['completed','Проведены']].map(([v,l])=>`<button class="pill-filter ${eventFilter===v?'active':''}" data-action="event-filter" data-value="${v}">${l}</button>`).join('')}</div>`:''}${list.length?`<div class="place-list">${[...list].sort((a,b)=>(a.status==='completed')-(b.status==='completed')||(a.date||'9999').localeCompare(b.date||'9999')).map(p=>placesTab==='markets'?eventCard(p):shelfCard(p)).join('')}</div>`:empty(placesTab==='markets'?'calendar':'shelf',placesTab==='markets'?'Нет маркетов':'Нет полок',placesTab==='markets'?'Сохрани расчёт, затем внеси продажи.':'Укажи аренду и мерч для учёта продаж.',`<button class="button" data-action="${placesTab==='markets'?'new-market':'new-shelf'}">${icon('plus',16)} ${placesTab==='markets'?'Подготовить маркет':'Добавить полку'}</button>`)}`;}
-function eventCard(event){const p=projection(event.plan),actual=event.sales.reduce((n,s)=>n+s.revenue,0),sold=Object.values(soldCounts(event)).reduce((a,b)=>a+b,0),date=event.date?new Date(event.date+'T12:00:00'):null;return `<article class="card place-card market-ticket"><div class="place-head"><div class="date-tile"><strong>${date?date.getDate():'—'}</strong><small>${date?date.toLocaleDateString('ru-RU',{month:'short'}):'дата'}</small></div><div><h3>${esc(event.name)}</h3><p>${esc(event.address||'Без адреса')}</p><span class="badge ${event.status==='completed'?'done':event.status==='live'?'live':''}">${event.status==='completed'?icon('check',11):icon('clock',11)} ${event.status==='completed'?'Проведено':event.status==='live'?'Продажи':'В планах'}</span></div></div><div class="place-metrics">${stat(event.status==='planned'?'Прогноз выручки':'Выручка по факту',money(event.status==='planned'?p.revenue:actual))}${stat(event.status==='planned'?'Вложения':'Продано / взято',event.status==='planned'?money(p.procurement+p.costs):`${sold} / ${p.total} шт.`)}</div><div class="place-actions"><button class="button secondary compact" data-action="event-detail" data-id="${esc(event.id)}">Открыть ${icon('arrow',13)}</button>${event.status!=='completed'?`<button class="button compact" data-action="event-sale" data-id="${esc(event.id)}">${icon('plus',13)} Продажи</button>`:''}</div><div class="place-stock">${event.plan.lines.length} поз. · ${p.total} шт. ${event.status==='completed'?'было с собой':'выделено'} · ${event.plan.promos.length} акций</div></article>`;}
+function locationsFor(id){
+ const places=uiStock.get(id)?.places;
+ if(!places?.length)return '';
+ return `<section class="held-stock"><h3>Где сейчас мерч</h3>${places.map(p=>`<div><span>${p.type==='shelf'?'Полка':'Маркет'} «${esc(p.name)}»</span><strong>${p.qty} шт.</strong></div>`).join('')}</section>`;
+}
+function inventoryCard(item){
+ const {free,held,places=[]}=uiStock.get(item.id);
+ const shelf=places.reduce((sum,p)=>sum+(p.type==='shelf'?p.qty:0),0),market=held-shelf;
+ const heldLabel=[market&&`${market} на маркетах`,shelf&&`${shelf} на полках`].filter(Boolean).join(' · ');
+ if(appearance==='retro'){
+  return `<article class="card inventory-tile merch-tag" data-tone="${esc(item.color||'red')}">
+    <button class="inventory-open" data-action="item-menu" data-id="${esc(item.id)}" aria-label="Открыть товар ${esc(item.name)}">
+     <span class="album-window${item.photo?' has-photo':''}">${thumb(item)}<span class="tag-corner">${clubIcon('heart')}</span></span>
+     <h3>${esc(item.name)}</h3>
+     <span class="tile-quantity"><strong>${item.qty} шт.</strong><span class="stock-status" data-empty="${!free}">${free} свободно</span></span>
+     ${heldLabel?`<span class="tag-held">${heldLabel}</span>`:''}
+     <small><span>Себестоимость</span><b>${money(item.cost)}</b></small>
+    </button>
+  </article>`;
+ }
+ return `<article class="card inventory-tile"><button class="inventory-open" data-action="item-menu" data-id="${esc(item.id)}" aria-label="Открыть товар ${esc(item.name)}">${thumb(item)}<h3>${esc(item.name)}</h3><strong>${item.qty} шт.</strong><span class="stock-status" data-empty="${!free}">${free} свободно${heldLabel?' · '+heldLabel:''}</span><small>Себестоимость <span class="unit-cost">${money(item.cost)} / шт.</span></small></button></article>`;}
+function visiblePlaces(){
+ if(placesTab==='shelves')return state.shelves;
+ return state.events.filter(e=>eventFilter==='all'||(eventFilter==='completed'?e.status==='completed':e.status!=='completed'))
+   .sort((a,b)=>(a.status==='completed')-(b.status==='completed')||(a.date||'9999').localeCompare(b.date||'9999'));
+}
+function placesPage(list=visiblePlaces()){
+ const {cards,nav}=pageMarkup('places:'+placesTab,list,placesTab==='markets'?eventCard:shelfCard);
+ return `<div class="place-list" data-windowed>${cards}</div>${nav}`;
+}
+function showSavedMarket(id){
+ placesTab='markets';
+ if(eventFilter==='completed')eventFilter='all';
+ resetListPages('places');
+ const index=visiblePlaces().findIndex(e=>e.id===id);
+ if(index>=0)changePage('places:markets',pageWindow(index+1).total-1);
+ navigate('places');
+}
+function places(){const list=visiblePlaces();return `${sectionCover('Площадки','places',(placesTab==='markets'?state.events.length:state.shelves.length)?`<button class="button" data-action="${placesTab==='markets'?'new-market':'new-shelf'}">${icon('plus',16)} ${placesTab==='markets'?'Маркет':'Полка'}</button>`:'')}<div class="segmented place-tabs"><button class="${placesTab==='markets'?'active':''}" data-action="places-tab" data-value="markets">Маркеты <span class="reduced">${state.events.length}</span></button><button class="${placesTab==='shelves'?'active':''}" data-action="places-tab" data-value="shelves">Полки <span class="reduced">${state.shelves.length}</span></button></div>${placesTab==='markets'&&state.events.length?`<div class="filter-row">${[['all','Все'],['active','Активные'],['completed','Проведены']].map(([v,l])=>`<button class="pill-filter ${eventFilter===v?'active':''}" data-action="event-filter" data-value="${v}">${l}</button>`).join('')}</div>`:''}${list.length?`<div data-paged="places:${placesTab}">${placesPage(list)}</div>`:empty(placesTab==='markets'?'calendar':'shelf',placesTab==='markets'?'Нет маркетов':'Нет полок',placesTab==='markets'?'Сохрани расчёт, затем внеси продажи.':'Укажи аренду и мерч для учёта продаж.',`<button class="button" data-action="${placesTab==='markets'?'new-market':'new-shelf'}">${icon('plus',16)} ${placesTab==='markets'?'Подготовить маркет':'Добавить полку'}</button>`)}`;}
+function eventCard(event){const p=event.status==='planned'?projection(event.plan):{total:event.plan.lines.reduce((n,line)=>n+line.qty,0)},actual=event.sales.reduce((n,s)=>n+s.revenue,0),sold=Object.values(soldCounts(event)).reduce((a,b)=>a+b,0),date=event.date?new Date(event.date+'T12:00:00'):null;return `<article class="card place-card market-ticket" data-status="${esc(event.status)}"><div class="place-head"><div class="date-tile"><strong>${date?date.getDate():'—'}</strong><small>${date?date.toLocaleDateString('ru-RU',{month:'short'}):'дата'}</small></div><div><h3>${esc(event.name)}</h3><p>${esc(event.address||'Без адреса')}</p><span class="badge ${event.status==='completed'?'done':event.status==='live'?'live':''}">${event.status==='completed'?icon('check',11):icon('clock',11)} ${event.status==='completed'?'Проведено':event.status==='live'?'Продажи':'В планах'}</span></div></div><div class="place-metrics">${stat(event.status==='planned'?'Прогноз выручки':'Выручка по факту',money(event.status==='planned'?p.revenue:actual))}${stat(event.status==='planned'?'Вложения':'Продано / взято',event.status==='planned'?money(p.procurement+p.costs):`${sold} / ${p.total} шт.`)}</div><div class="place-actions"><button class="button secondary compact" data-action="event-detail" data-id="${esc(event.id)}">Открыть ${icon('arrow',13)}</button>${event.status!=='completed'?`<button class="button compact" data-action="event-sale" data-id="${esc(event.id)}">${icon('plus',13)} Продажи</button>`:''}</div><div class="place-stock">${event.status==='live'?`Осталось ${p.total-sold} шт.`:`${event.plan.lines.length} поз. · ${p.total} шт. ${event.status==='completed'?'было с собой':'выделено'}`}${event.plan.promos.length?` · Акций ${event.plan.promos.length}`:''}</div></article>`;}
 function shelfCard(shelf){const r=shelfReport(shelf),count=Object.values(shelf.stock).reduce((a,b)=>a+b,0),due=shelf.nextCheck&&shelf.nextCheck<=today();return `<article class="card place-card"><div class="place-head"><span class="shelf-icon">${icon('shelf',25)}</span><div><h3>${esc(shelf.name)}</h3><p>${esc(shelf.address||'Без адреса')}</p><span class="badge">${money(shelf.rent)} / месяц${shelf.commission?` · ${shelf.commission}% комиссии`:''}</span></div></div><div class="place-metrics">${stat('Выручка за месяц',money(r.revenue))}${stat('На полке',`${count} шт.`)}</div><div class="place-actions"><button class="button secondary compact" data-action="shelf-detail" data-id="${esc(shelf.id)}">Открыть ${icon('arrow',13)}</button><button class="button compact" data-action="shelf-sale" data-id="${esc(shelf.id)}" ${count?'':'disabled'}>Продажи</button></div>${due?`<div class="due">${icon('clock',14)} Пора проверить остатки</div>`:`<div class="place-stock">Проверка: ${shelf.nextCheck?fmtDate(shelf.nextCheck):'не задана'}</div>`}</article>`;}
-function settings(){return `${heading('Настройки')}<a class="support-card" href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer"><span class="support-icon">${icon('file',24)}</span><span><strong>Идеи, вопросы или баги?</strong><span>Пиши в канал «солянка+» · @slnkplus</span></span>${icon('arrow',20)}</a><section class="card settings-card appearance-card"><button class="appearance-toggle" role="switch" aria-checked="${appearance==='classic'}" data-action="appearance-toggle"><span><strong>Я серьёзный человек</strong><small>Спокойное классическое оформление</small></span><span class="switch-track" aria-hidden="true"><i></i></span></button></section><div class="settings-grid"><section class="card settings-card"><h2>Тема</h2><p>При открытии — светлая. Переключить тему можно здесь.</p><div class="segmented">${[['light','Светлая'],['dark','Тёмная']].map(([v,l])=>`<button class="${state.settings.theme===v?'active':''}" data-action="theme" data-value="${v}">${l}</button>`).join('')}</div></section><section class="card settings-card" id="backup-settings"><h2>Резервная копия</h2><p>Сохраняй копию после закупок и маркетов. Храни файл вне кэша Telegram: он поможет восстановить данные или перенести их на другой телефон.</p><div class="settings-actions"><button class="button secondary" data-action="export">${icon('download',16)} Сохранить копию</button><button class="button ghost" data-action="import">${icon('upload',16)} Восстановить</button></div><button class="text-btn" data-action="backup-notice-info">${icon('info',14)} О хранении данных</button></section><section class="card settings-card"><h2>О расчёте</h2><p>Прибыль учитывает себестоимость проданного и участие. Результат после всех вложений — закупку всего взятого мерча.</p><button class="text-btn" data-action="metrics-info">Подробнее ${icon('arrow',14)}</button></section><section class="card settings-card"><h2>Совместная работа</h2><p>Сейчас данные только на этом устройстве. Синхронизация и приглашения помощников появятся после подключения сервера.</p></section></div><p class="settings-note">«Твой Мерч» · версия 1.7<br>Данные на устройстве, без синхронизации. Фото сжимаются до 800 px.<br>Обновлено: ${new Date(state.updatedAt).toLocaleString('ru-RU')}</p>`;}
+function settings(){return `${heading('Настройки')}<a class="support-card" href="https://t.me/slnkplus" target="_blank" rel="noopener noreferrer"><span class="support-icon">${icon('file',24)}</span><span><strong>Идеи, вопросы или баги?</strong><span>Пиши в канал «солянка+» · @slnkplus</span></span>${icon('arrow',20)}</a><section class="card settings-card appearance-card"><button class="appearance-toggle" role="switch" aria-checked="${appearance==='classic'}" data-action="appearance-toggle"><span><strong>Я серьёзный человек</strong><small>Спокойное классическое оформление</small></span><span class="switch-track" aria-hidden="true"><i></i></span></button>${appearance==='retro'?gifSwitch()+yunaSwitch():''}</section><div class="settings-grid"><section class="card settings-card"><h2>Тема</h2><p>При открытии — светлая. Переключить тему можно здесь.</p><div class="segmented">${[['light','Светлая'],['dark','Тёмная']].map(([v,l])=>`<button class="${state.settings.theme===v?'active':''}" data-action="theme" data-value="${v}">${l}</button>`).join('')}</div></section><section class="card settings-card" id="backup-settings"><h2>Резервная копия</h2><p>Сохраняй копию после закупок и маркетов. Храни файл вне кэша Telegram: он поможет восстановить данные или перенести их на другой телефон.</p>${backupTime()}<div class="settings-actions"><button class="button secondary" data-action="export">${icon('download',16)} Сохранить копию</button><button class="button ghost" data-action="import">${icon('upload',16)} Восстановить</button></div><button class="text-btn" data-action="backup-notice-info">${icon('info',14)} О хранении данных</button></section><section class="card settings-card"><h2>О расчёте</h2><p>Прибыль учитывает себестоимость проданного и участие. Результат после всех вложений — закупку всего взятого мерча.</p><button class="text-btn" data-action="metrics-info">Подробнее ${icon('arrow',14)}</button></section><section class="card settings-card"><h2>Совместная работа</h2><p>Сейчас данные только на этом устройстве. Синхронизация и приглашения помощников появятся после подключения сервера.</p></section></div><p class="settings-note">«Твой Мерч» · версия 1.8 · Pixel Club<br>Данные на устройстве, без синхронизации. Фото сжимаются до 800 px.<br>Обновлено: ${new Date(state.updatedAt).toLocaleString('ru-RU')}</p>`;}
 
 function closeSheet(){
  dismiss(sheet,()=>{sheet.replaceChildren();releasePhotoCache();});
@@ -227,8 +402,33 @@ function openForm(title,body,label,onSubmit){setSheet(title,`<form id="sheet-for
 function backupNotice(){setSheet('Резервные копии',`${art('neli-computer','dialog-art')}<p class="sheet-description">Все данные хранятся на устройстве. Очистка данных миниаппы, переустановка Telegram или смена телефона могут привести к их потере.</p><p class="sheet-description">Сохраняй копию после закупок и маркетов.</p><div class="info-foot">Храни файл в «Файлах» или на своём диске, вне кэша Telegram. Экспорт: Настройки → Резервная копия.</div><div class="sheet-footer backup-notice-actions"><button class="button" data-action="ack-backup-notice">Понятно</button><button class="button secondary" data-action="open-backups">К резервным копиям</button></div>`);}
 function goalInfo(value){const copies={all:'Вернуть расходы на участие и закупку всего взятого мерча. Прибыль около нуля; округление цен может дать небольшой плюс.',plus:'Вернуть все вложения и получить выбранный процент сверху. При затратах 10 000 ₽ и +25% цель — выручка 12 500 ₽.'};info(goalNames[value]||'Выйти в ноль',copies[value]||copies.all,'Ориентиры цен — настройки калькулятора по категориям, а не гарантия спроса. Если цель требует слишком высоких цен, покажем недостающую сумму.');}
 function metricsInfo(){info('Как считаем','<strong>Затраты</strong> — участие в маркете и закупка всего взятого мерча.<br><br><strong>Выручка</strong> — деньги от прогнозируемых продаж.<br><br><strong>Прибыль</strong> — выручка минус эти затраты. Здесь учитывается и закупка непроданного мерча.<br><br>Полоса показывает, покрывает ли выручка затраты.','В простом режиме наценка зависит от категории и себестоимости. Ориентиры можно превысить, выставив свои цены в Про.');}
-function itemForm(id=null,addToCalc=false){const old=itemsById.get(id);const item=old||{name:'',category:'Брелок',qty:1,cost:0,price:0};const form=openForm(old?'Редактировать мерч':'Новый мерч',`<div class="category-choices"><input type="hidden" name="category" value="${esc(item.category)}">${categories.map(c=>`<button type="button" data-category-choice="${esc(c)}" class="category-choice ${c===item.category?'selected':''}" aria-pressed="${c===item.category}">${merchArt(c)}<span>${c}</span></button>`).join('')}</div>${field('Название','name',item.name,'text','required maxlength="120" placeholder="Брелок «Звезда»"')}<div class="form-grid">${old?'':field('В наличии, шт.','qty',item.qty,'number','required min="1" max="10000000" step="1"')}${field('Себестоимость, ₽/шт.','cost',item.cost,'number',`required min="0" max="1000000000" step="0.01" ${old?'disabled':''}`,old?'Меняется через «Добавить».':'')}${field('Цена продажи, ₽/шт.','price',item.price,'number','required min="0" max="1000000000" step="0.01"','Можно изменить для маркета.')}</div><label class="file-label">${icon('camera',20)} <span>${old?.photo?'Заменить фото':'Добавить фото'}<br><small>Необязательно · сожмём локально</small></span><input name="photo" type="file" accept="image/*"></label><p class="filename" id="photo-name"></p>`,old?'Сохранить':'Добавить мерч',async f=>{let photo=old?.photo||false;const file=f.elements.photo.files[0];if(file){const blob=await compressPhoto(file);photo=uid();await storePhoto(photo,blob);}const newId=old?.id||uid();await commit(next=>{if(old){Object.assign(next.inventory.find(i=>i.id===id),{name:f.elements.name.value.trim(),category:f.elements.category.value,price:formNum(f,'price'),photo});}else{const qty=formNum(f,'qty');if(!Number.isInteger(qty)||qty<1)throw new Error('Количество — целое, от 1.');const cost=roundMoney(formNum(f,'cost'));next.inventory.push({id:newId,name:f.elements.name.value.trim(),category:f.elements.category.value,qty,cost,price:formNum(f,'price'),photo,color:['red','blue','lavender'][next.inventory.length%3]});next.activity.push({id:uid(),date:today(),kind:'purchase',itemId:newId,qty,cost});}if(addToCalc)addLine(next,newId);},old?'Товар обновлён':'Мерч добавлен');closeSheet();});progressiveForm(form,['Вид и название','Количество и цены','Фото'],[[0,1],[2],[3,4]]);form.addEventListener('click',e=>{const button=e.target.closest('[data-category-choice]');if(!button)return;form.elements.category.value=button.dataset.categoryChoice;for(const b of form.querySelectorAll('[data-category-choice]')){const selected=b===button;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));}});form.elements.photo.addEventListener('change',()=>{sheet.querySelector('#photo-name').textContent=form.elements.photo.files[0]?.name||'';});}
-function itemMenu(id){const item=itemsById.get(id);setSheet(esc(item.name),`${thumb(item)}<div class="detail-stats">${stat('В наличии',`${item.qty} шт.`)}${stat('Свободно',`${freeStock(id)} шт.`)}${stat('Себестоимость / шт.',money(item.cost))}${stat('Обычная цена',money(item.price))}</div><div class="settings-actions"><button class="button" data-action="restock" data-id="${esc(id)}">${icon('box',16)} Добавить</button><button class="button secondary" data-action="edit-item" data-id="${esc(id)}">${icon('edit',16)} Название, фото и цена</button><button class="text-btn" data-action="writeoff" data-id="${esc(id)}">Списать брак или потери</button><button class="text-btn" data-action="delete-item" data-id="${esc(id)}">${icon('trash',16)} Удалить товар</button></div>`);}
+function itemForm(id=null,addToCalc=false){const old=itemsById.get(id);const item=old||{name:'',category:'Брелок',qty:1,cost:0,price:0};const form=openForm(old?'Редактировать мерч':'Новый мерч',`<div class="category-choices"><input type="hidden" name="category" value="${esc(item.category)}">${categories.map(c=>`<button type="button" data-category-choice="${esc(c)}" class="category-choice ${c===item.category?'selected':''}" aria-pressed="${c===item.category}">${merchArt(c)}<span>${c}</span></button>`).join('')}</div>${field('Название','name',item.name,'text','required maxlength="120" placeholder="Брелок «Звезда»"')}<div class="form-grid">${old?'':field('В наличии, шт.','qty',item.qty,'number','required min="1" max="10000000" step="1"')}${field('Себестоимость, ₽/шт.','cost',item.cost,'number',`required min="0" max="1000000000" step="0.01" ${old?'disabled':''}`,old?'Меняется через «Добавить».':'')}${field('Цена продажи, ₽/шт.','price',item.price,'number','required min="0" max="1000000000" step="0.01"','Можно изменить для маркета.')}</div><label class="file-label">${icon('camera',20)} <span>${old?.photo?'Заменить фото':'Добавить фото'}<br><small>Необязательно · сожмём локально</small></span><input name="photo" type="file" accept="image/*"></label><p class="filename" id="photo-name"></p>`,old?'Сохранить':'Добавить мерч',async f=>{
+ const current=()=>sheet.open&&sheet.contains(f)&&!sheet.classList.contains('leaving');
+ const file=f.elements.photo.files[0];
+ // Keep the close button available while decoding. Cancel if the form was dismissed.
+ f.inert=true;
+ try{
+  const blob=file?await compressPhoto(file):null;
+  if(!current())return;
+  const photo=blob?uid():(old?.photo||false),newId=old?.id||uid();
+  await commit(async next=>{
+   const name=f.elements.name.value.trim(),category=f.elements.category.value,price=formNum(f,'price');
+   if(old)Object.assign(next.inventory.find(i=>i.id===id),{name,category,price,photo});
+   else{
+    const qty=formNum(f,'qty');
+    if(!Number.isInteger(qty)||qty<1)throw new Error('Количество — целое, от 1.');
+    const cost=roundMoney(formNum(f,'cost'));
+    next.inventory.push({id:newId,name,category,qty,cost,price,photo,color:['red','blue','lavender'][next.inventory.length%3]});
+    next.activity.push({id:uid(),date:today(),kind:'purchase',itemId:newId,qty,cost});
+   }
+   if(addToCalc)addLine(next,newId);
+   if(blob)await storePhoto(photo,blob);
+  },old?'Товар обновлён':'Мерч добавлен');
+  if(current())closeSheet();
+ }catch(error){if(current())throw error;}
+ finally{f.inert=false;}
+});progressiveForm(form,['Вид и название','Количество и цены','Фото'],[[0,1],[2],[3,4]]);form.addEventListener('click',e=>{const button=e.target.closest('[data-category-choice]');if(!button)return;form.elements.category.value=button.dataset.categoryChoice;for(const b of form.querySelectorAll('[data-category-choice]')){const selected=b===button;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));}});form.elements.photo.addEventListener('change',()=>{sheet.querySelector('#photo-name').textContent=form.elements.photo.files[0]?.name||'';});}
+function itemMenu(id){const item=itemsById.get(id);setSheet(esc(item.name),`${thumb(item)}<div class="detail-stats">${stat('В наличии',`${item.qty} шт.`)}${stat('Свободно',`${freeStock(id)} шт.`)}${stat('Себестоимость / шт.',money(item.cost))}${stat('Обычная цена',money(item.price))}</div>${locationsFor(id)}<div class="settings-actions"><button class="button" data-action="restock" data-id="${esc(id)}">${icon('box',16)} Добавить</button><button class="button secondary" data-action="edit-item" data-id="${esc(id)}">${icon('edit',16)} Название, фото и цена</button><button class="text-btn" data-action="writeoff" data-id="${esc(id)}">Списать брак или потери</button><button class="text-btn" data-action="delete-item" data-id="${esc(id)}">${icon('trash',16)} Удалить товар</button></div>`);}
 function restockForm(id){const item=itemsById.get(id);const form=openForm('Пополнить запас',`<p class="sheet-description">${esc(item.name)}. ${item.qty} шт. · ${money(item.cost)}/шт. Закупка пересчитает среднюю себестоимость.</p><div class="form-grid">${field('Добавить, шт.','qty',1,'number','required min="1" max="10000000" step="1"')}${field('Себестоимость, ₽/шт.','cost',item.cost,'number','required min="0" max="1000000000" step="0.01"')}</div>`, 'Добавить',async f=>{await commit(next=>addStock(next,id,formNum(f,'qty'),formNum(f,'cost')),'Закупка добавлена');closeSheet();});const grid=form.querySelector('.form-grid');const cost=grid.lastElementChild;grid.after(cost);progressiveForm(form,['Количество','Себестоимость'],[[0,1],[2]]);}
 function writeoffForm(id){const item=itemsById.get(id),max=freeStock(id);const form=openForm('Списать мерч',`<p class="sheet-description">${esc(item.name)} · свободно ${max} шт. Списать можно только свободный мерч.</p>${field('Списать, шт.','qty',1,'number',`required min="1" max="${max}" step="1"`)}${field('Причина','reason','','text','required maxlength="120" placeholder="Брак"')}`,'Списать',async f=>{await commit(next=>{const qty=formNum(f,'qty');if(!Number.isInteger(qty)||qty<1||qty>available(next,id))throw new Error('Недостаточно свободного мерча.');next.inventory.find(i=>i.id===id).qty-=qty;next.activity.push({id:uid(),date:today(),kind:'writeoff',itemId:id,qty,reason:f.elements.reason.value.trim()});},'Списание записано');closeSheet();});progressiveForm(form,['Количество','Причина'],[[0,1],[2]]);}
 function addLine(next,id,qty=1){const item=next.inventory.find(i=>i.id===id);const existing=next.draft.lines.find(l=>l.itemId===id),free=available(next,id,next.editingId);if(!item||free<1)throw new Error('Нет свободного мерча.');if(existing){if(existing.qty+qty>free)throw new Error(`Доступно всего ${free} шт.`);existing.qty+=qty;}else{next.draft.lines.push({itemId:item.id,name:item.name,category:item.category,cost:item.cost,price:item.price,qty:Math.min(qty,free),photo:item.photo,color:item.color});}}
@@ -243,20 +443,25 @@ function promoForm(id=null){
  const existing=state.draft.promos.find(p=>p.id===id);let parts=clone(existing?.parts||[]),name=existing?.name||'Новый набор',price=existing?.price||0,count=existing?.count||0;
  const choose=()=>{
   const form=openForm('1 из 2 · Состав набора',`<p class="sheet-description">Сколько каждого товара входит в один набор?</p><div class="stock-grid">${state.draft.lines.map(l=>stockCard(itemsById.get(l.itemId)||l,parts.find(p=>p.itemId===l.itemId)?.qty||0,l.qty,`name="part-${esc(l.itemId)}"`)).join('')}</div>`,'Далее',async f=>{
-   parts=state.draft.lines.map(l=>({itemId:l.itemId,qty:formNum(f,'part-'+l.itemId)})).filter(p=>p.qty>0);
+   parts=state.draft.lines.map(l=>{
+    const qty=formNum(f,'part-'+l.itemId);
+    if(!Number.isInteger(qty)||qty<0||qty>l.qty)throw new Error(`Для «${l.name}» доступно ${l.qty} шт. Проверь состав набора.`);
+    return {itemId:l.itemId,qty};
+   }).filter(p=>p.qty>0);
    if(!parts.length)throw new Error('Выбери товары для набора.');if(parts.length>10)throw new Error('В наборе может быть до 10 разных товаров.');details();
   });
  };
  const details=()=>{
   const limits=bundleLimits(state.draft,{id,parts});
-  const form=openForm('2 из 2 · Цена набора',`<div class="bundle-preview">${parts.map(part=>`<span>${thumb(itemsById.get(part.itemId))}<b>×${part.qty}</b></span>`).join('')}</div>${field('Название набора','name',name,'text','required maxlength="120"')}${field('Цена за набор, ₽','price',price,'number','required min="0" max="1000000000" step="0.01"')}${field('Хочу продать наборов','count',count,'number',`required min="0" max="${limits.stock}" step="1"`)}<p class="sheet-description">Из взятого мерча можно собрать ${limits.stock} наборов. В итогах количество продаж зависит от общего процента и других акций.</p>${existing?`<button type="button" class="text-btn" data-action="delete-promo" data-id="${esc(id)}">Удалить набор</button>`:''}`,'Сохранить набор',async f=>{
+  const form=openForm('2 из 2 · Цена набора',`<div class="bundle-preview">${parts.map(part=>`<span>${thumb(itemsById.get(part.itemId))}<b>×${part.qty}</b></span>`).join('')}</div>${field('Название набора','name',name,'text','required maxlength="120"')}${field('Цена за набор, ₽','price',price,'number','required min="0" max="1000000000" step="0.01"')}${field('Хочу продать наборов','count',Math.min(count,limits.stock),'number',`required min="0" max="${limits.stock}" step="1"`)}<p class="sheet-description">Из взятого мерча можно собрать ${limits.stock} наборов. В итогах количество продаж зависит от общего процента и других акций.</p>${existing?`<button type="button" class="text-btn" data-action="delete-promo" data-id="${esc(id)}">Удалить набор</button>`:''}`,'Сохранить набор',async f=>{
    const promo={id:id||uid(),name:f.elements.name.value.trim(),parts:clone(parts),price:formNum(f,'price'),count:formNum(f,'count')};
+   if(!Number.isInteger(promo.count)||promo.count<0||promo.count>limits.stock)throw new Error(`Укажи от 0 до ${limits.stock} наборов.`);
    await commit(next=>{const index=next.draft.promos.findIndex(p=>p.id===id);if(index<0)next.draft.promos.push(promo);else next.draft.promos[index]=promo;});closeSheet();
   });
   const back=document.createElement('button');back.type='button';back.className='button secondary';back.textContent='Назад';back.onclick=()=>{name=form.elements.name.value;price=formNum(form,'price');count=formNum(form,'count');choose();};form.querySelector('.sheet-footer').prepend(back);
  };choose();
 }
-function eventForm(){if(!state.draft.lines.length)return toast('Добавь мерч в расчёт.');const existing=state.events.find(e=>e.id===state.editingId),p=projection(state.draft);const form=openForm(existing?'Обновить план':'Сохранить маркет',`${field('Название маркета','name',existing?.name||'','text','required maxlength="120" placeholder="Осенний артмаркет"')}${field('Дата','date',existing?.date||'','date')}${field('Место / адрес','address',existing?.address||'','text','maxlength="500" placeholder="Город, площадка, номер стола"')}<div class="info-foot">${p.total} шт. мерча · ${p.lines.length} поз.<br>Прогноз выручки: <strong>${money(p.revenue)}</strong><br>Цены и себестоимость зафиксируются. Мерч зарезервируется за маркетом.</div>${p.shortfall>0&&state.draft.mode==='simple'?`<div class="notice">До цели не хватает ${money(p.shortfall)}.</div>`:''}`,'Сохранить план',async f=>{await commit(next=>saveEvent(next,next.draft,{name:f.elements.name.value,date:f.elements.date.value,address:f.elements.address.value}),'План сохранён, мерч зарезервирован');closeSheet();view='places';placesTab='markets';render();window.scrollTo({top:0});});progressiveForm(form,['Название','Дата и место','Проверка'],[[0],[1,2],[3,4]]);}
+function eventForm(){if(!state.draft.lines.length)return toast('Добавь мерч в расчёт.');const existing=state.events.find(e=>e.id===state.editingId),p=projection(state.draft);const form=openForm(existing?'Обновить план':'Сохранить маркет',`${field('Название маркета','name',existing?.name||'','text','required maxlength="120" placeholder="Осенний артмаркет"')}${field('Дата','date',existing?.date||'','date')}${field('Место / адрес','address',existing?.address||'','text','maxlength="500" placeholder="Город, площадка, номер стола"')}<div class="info-foot">${p.total} шт. мерча · ${p.lines.length} поз.<br>Прогноз выручки: <strong>${money(p.revenue)}</strong><br>Цены и себестоимость зафиксируются. Мерч зарезервируется за маркетом.</div>${p.shortfall>0&&state.draft.mode==='simple'?`<div class="notice">До цели не хватает ${money(p.shortfall)}.</div>`:''}`,'Сохранить план',async f=>{const savedId=await commit(next=>saveEvent(next,next.draft,{name:f.elements.name.value,date:f.elements.date.value,address:f.elements.address.value}),'План сохранён, мерч зарезервирован');if(savedId){closeSheet();showSavedMarket(savedId);}});progressiveForm(form,['Название','Дата и место','Проверка'],[[0],[1,2],[3,4]]);}
 function eventDetail(id){const e=state.events.find(x=>x.id===id),p=projection(e.plan),sold=soldCounts(e),revenue=e.sales.reduce((n,s)=>n+s.revenue,0),cogs=e.sales.reduce((n,s)=>n+s.cogs,0);setSheet(esc(e.name),`<p class="sheet-description">${dateText(e.date)}${e.address?` · ${esc(e.address)}`:''}</p><div class="detail-stats">${stat('Выручка по факту',money(revenue))}${stat('Все вложения',money(p.costs+p.procurement))}${stat('После всех вложений',money(revenue-p.costs-p.procurement),revenue-p.costs-p.procurement>=0?'positive':'negative')}${stat('Прибыль с проданного',money(revenue-cogs-p.costs),revenue-cogs-p.costs>=0?'positive':'negative')}</div><div class="inline-actions">${e.status!=='completed'?`<button class="button compact" data-action="event-sale" data-id="${esc(id)}">${icon('plus',14)} Внести продажи</button><button class="button secondary compact" data-action="finish-event" data-id="${esc(id)}">Завершить маркет</button>`:`<span class="badge done">${icon('check',12)} Завершён · остатки свободны</span><button class="text-btn" data-action="reopen-event" data-id="${esc(id)}">Открыть снова</button>`}${e.status==='planned'&&!e.sales.length?`<button class="button secondary compact" data-action="edit-event" data-id="${esc(id)}">${icon('edit',13)} Изменить план</button>`:''}<button class="text-btn" data-action="copy-event" data-id="${esc(id)}">${icon('copy',13)} Повторить</button><button class="text-btn" data-action="event-meta" data-id="${esc(id)}">Название, дата и место</button></div>${futureFeature('Добавить помощника','Совместный учёт продаж на маркете появится позже.')}<div class="detail-title">Мерч и цены <span class="muted small">продано / взято</span></div>${e.plan.lines.map(l=>`<div class="detail-row"><div class="detail-row-main">${thumb(l)}<span><strong>${esc(l.name)}</strong><small>${money(l.price)} / шт. · закупка ${money(l.cost)}</small></span></div><strong>${sold[l.itemId]||0} / ${l.qty}</strong></div>`).join('')}${e.plan.promos.length?`<div class="detail-title">Акции</div>${e.plan.promos.map(b=>`<div class="detail-row"><span>${esc(b.name)}</span><strong>${money(b.price)}</strong></div>`).join('')}`:''}<div class="detail-title">Расходы</div><div class="detail-row"><span>Место / стол</span><strong>${money(e.plan.table)}</strong></div>${e.plan.expenses.map(x=>`<div class="detail-row"><span>${esc(x.name)}</span><strong>${money(x.amount)}</strong></div>`).join('')}<div class="detail-title">Чеклист <button class="text-btn" data-action="add-check" data-id="${esc(id)}">${icon('plus',13)} Пункт</button></div>${e.checklist.map(c=>`<div class="checklist-row ${c.done?'checked':''}"><button data-action="toggle-check" data-id="${esc(id)}" data-check="${esc(c.id)}" aria-label="${c.done?'Снять отметку':'Отметить'}: ${esc(c.text)}" aria-pressed="${c.done}">${c.done?icon('check',14):''}</button><span>${esc(c.text)}</span></div>`).join('')}<div class="detail-title">История продаж ${e.sales.length&&e.status!=='completed'?`<button class="text-btn" data-action="undo-event-sale" data-id="${esc(id)}">Отменить последнюю</button>`:''}</div>${history(e.sales)||'<p class="small muted">Продаж пока нет. Прогноз выручки — '+money(p.revenue)+'.</p>'}<div class="section-divider"></div><button class="text-btn" data-action="delete-event" data-id="${esc(id)}">${icon('trash',16)} Удалить маркет</button>`);detailPages('event-'+id,['Обзор','План','Продажи'],[['Мерч и цены',1],['История продаж',2]]);}
 function history(sales){return [...sales].reverse().map(s=>`<div class="history-row"><div class="history-top"><strong>${money(s.revenue)}</strong><span class="muted">${fmtDate(s.date)}</span></div><p>${s.details.map(d=>`${esc(d.name)} × ${d.qty}`).join(' · ')}</p></div>`).join('');}
 function saleForm(id,shelfMode=false,finish=false){
@@ -292,8 +497,34 @@ function shelfTransferForm(id,returning=false){
 function shelfItemForm(id,itemId){const shelf=state.shelves.find(s=>s.id===id),item=itemsById.get(itemId);openForm(esc(item.name),`${field('Цена на полке, ₽/шт.','price',shelf.prices[itemId],'number','required min="0" max="1000000000" step="0.01"')}${field('Целевой запас, шт.','target',shelf.targets[itemId]||0,'number','required min="0" max="10000000" step="1"','Подскажем, сколько довезти.')}`,'Сохранить',async f=>{await commit(next=>{const s=next.shelves.find(x=>x.id===id);s.prices[itemId]=formNum(f,'price');s.targets[itemId]=formNum(f,'target');});shelfDetail(id);});}
 function rentForm(id){const s=state.shelves.find(x=>x.id===id);openForm('Записать оплату аренды',`${field('Сумма, ₽','amount',s.rent,'number','required min="0" max="1000000000" step="0.01"')}${field('Дата оплаты','date',today(),'date','required')}<div class="info-foot">Расход — в месяце оплаты. Следующая оплата — через месяц от этой даты.</div>`,'Записать платёж',async f=>{await commit(next=>{const shelf=next.shelves.find(x=>x.id===id),date=f.elements.date.value;shelf.payments.push({id:uid(),date,amount:formNum(f,'amount'),previousNextRent:shelf.nextRent});shelf.nextRent=nextMonth(date);},'Оплаченная аренда');reportMonth=f.elements.date.value.slice(0,7);shelfDetail(id);});}
 
-async function exportBackup(){toast('Готовим резервную копию…');const snapshot=clone(state),referenced=new Set([...snapshot.inventory.map(i=>i.photo),...snapshot.events.flatMap(e=>e.plan.lines.map(l=>l.photo)),...snapshot.draft.lines.map(l=>l.photo)].filter(Boolean));const photos=[];for(const [id,blob]of (isDemo?[...demoPhotos].filter(([id])=>referenced.has(id)):await getPhotos([...referenced])))if(referenced.has(id))photos.push({id,data:await blobDataURL(blob)});const blob=new Blob([JSON.stringify({app:'solyanka',version:1,createdAt:new Date().toISOString(),state:snapshot,photos})],{type:'application/json'}),name=`tvoy-merch-${today()}.json`,url=URL.createObjectURL(blob);setSheet('Копия готова',`<p class="sheet-description">Мерч: ${snapshot.inventory.length} · маркеты: ${snapshot.events.length}<br>Полки: ${snapshot.shelves.length} · фото: ${photos.length}<br>Размер: ${(blob.size/1024).toFixed(0)} КБ.</p><a class="button full" id="backup-link" href="${url}" download="${name}">${icon('download',16)} Скачать копию</a><div id="share-backup"></div><p class="small muted" style="margin-top:15px">Сохрани файл вне кэша Telegram.</p>`);const file=new File([blob],name,{type:'application/json'});if(navigator.canShare?.({files:[file]})){const button=document.createElement('button');button.className='button secondary full';button.style.marginTop='10px';button.textContent='Поделиться файлом';button.onclick=()=>navigator.share({files:[file],title:'Резервная копия «Твой Мерч»'}).catch(e=>{if(e.name!=='AbortError')toast('Не удалось поделиться. Скачай копию.');});sheet.querySelector('#share-backup').append(button);}sheet.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});}
-function importBackup(){setSheet('Восстановить данные',`<p class="sheet-description">Выбери копию «Твой Мерч» (.json). Проверим файл перед восстановлением.</p><label class="file-label">${icon('file',23)} Выбрать копию<input id="backup-file" type="file" accept=".json,application/json"></label><div class="form-error" id="import-error" role="alert"></div>`);sheet.querySelector('#backup-file').addEventListener('change',async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>40*1024*1024)throw new Error('Копия должна быть до 40 МБ.');const data=JSON.parse(await file.text());if(data.app!=='solyanka'||data.version!==1||!Array.isArray(data.photos))throw new Error('Выбери резервную копию «Твой Мерч» версии 1.');validateState(data.state);initializeWorkspace(data.state);for(const photo of data.photos)if(typeof photo.id!=='string'||photo.id.length>100||typeof photo.data!=='string'||photo.data.length>4e6||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo.data))throw new Error('В копии повреждено фото.');openForm('Восстановить эту копию?',`<p class="sheet-description">В файле: мерч ${data.state.inventory.length}, маркеты ${data.state.events.length}, полки ${data.state.shelves.length}, фото ${data.photos.length}.</p><div class="notice">Копия заменит все текущие данные. При необходимости сначала сохрани их.</div><label class="check-field"><input type="checkbox" required> Заменить текущие данные</label>`,'Восстановить данные',async()=>{clearTimeout(saveTimer);const restored=clone(data.state),mapping=new Map();restored.settings.theme=state.settings.theme;restored.settings.backupNoticeSeen=state.settings.backupNoticeSeen===true;restored.settings.onboardingSeen=state.settings.onboardingSeen===true;restored.settings.onboardingVersion=state.settings.onboardingVersion;for(const photo of data.photos){const newid=uid(),parts=photo.data.split(','),binary=atob(parts[1]),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0)),blob=new Blob([bytes],{type:parts[0].split(':')[1].split(';')[0]});await storePhoto(newid,blob);mapping.set(photo.id,newid);}for(const item of restored.inventory)if(item.photo)item.photo=mapping.get(item.photo)||false;for(const line of [...restored.draft.lines,...restored.events.flatMap(e=>e.plan.lines)])if(line.photo)line.photo=mapping.get(line.photo)||false;restored.updatedAt=Date.now();initializeWorkspace(restored,{fresh:true});if(!isDemo)await saveState(restored);clearTimeout(saveTimer);state=restored;storageReadOnly=false;closeSheet();navigate('inventory');toast('Данные восстановлены');});}catch(err){const el=sheet.querySelector('#import-error');if(el)el.textContent=err.message;else toast(err.message);}});}
+function backupTime(){
+ const stamp=isDemo?demoPreparedAt:preparedAt;
+ const date=stamp?new Date(stamp):null;
+ const label=date&&Number.isFinite(date.getTime())?`${isDemo?'Демокопия':'Копия'} подготовлена ${date.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})}`:'';
+ return `<small data-backup-time${label?'':' hidden'}>${esc(label)}</small>`;
+}
+function markBackup(stamp){
+ if(isDemo)demoPreparedAt=stamp;
+ else{
+  preparedAt=stamp;
+  try{if(stamp)localStorage.setItem(backupKey,stamp);else localStorage.removeItem(backupKey);}catch{}
+ }
+ for(const el of app.querySelectorAll('[data-backup-time]'))el.outerHTML=backupTime();
+}
+async function exportBackup(){
+ if(exporting)return;
+ exporting=true;
+ try{
+ const source=state,createdAt=new Date().toISOString();
+ toast('Готовим резервную копию…');const snapshot=clone(state),referenced=new Set([...snapshot.inventory.map(i=>i.photo),...snapshot.events.flatMap(e=>e.plan.lines.map(l=>l.photo)),...snapshot.draft.lines.map(l=>l.photo)].filter(Boolean));const photos=[];for(const [id,blob]of (isDemo?[...demoPhotos].filter(([id])=>referenced.has(id)):await getPhotos([...referenced])))if(referenced.has(id))photos.push({id,data:await blobDataURL(blob)});if(source!==state||sheet.open)return;
+ const missing=referenced.size-photos.length;
+ const blob=new Blob([JSON.stringify({app:'solyanka',version:1,createdAt,state:snapshot,photos})],{type:'application/json'}),name=`tvoy-merch-${today()}.json`,url=URL.createObjectURL(blob);setSheet(missing?'Часть фото недоступна':'Копия готова',`${missing?`<div class="notice">В копию не попали фото (${missing}). Проверь их перед переносом данных.</div>`:''}<p class="sheet-description">Мерч: ${snapshot.inventory.length} · маркеты: ${snapshot.events.length}<br>Полки: ${snapshot.shelves.length} · фото: ${photos.length}<br>Размер: ${(blob.size/1024).toFixed(0)} КБ.</p><a class="button full" id="backup-link" href="${url}" download="${name}">${icon('download',16)} Скачать копию</a><div id="share-backup"></div><p class="small muted" style="margin-top:15px">Сохрани файл вне кэша Telegram.</p>`);sheet.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+ if(!missing)markBackup(createdAt);
+ const file=new File([blob],name,{type:'application/json'});if(navigator.canShare?.({files:[file]})){const button=document.createElement('button');button.className='button secondary full';button.style.marginTop='10px';button.textContent='Поделиться файлом';button.onclick=()=>navigator.share({files:[file],title:'Резервная копия «Твой Мерч»'}).catch(e=>{if(e.name!=='AbortError')toast('Не удалось поделиться. Скачай копию.');});sheet.querySelector('#share-backup').append(button);}
+ }finally{exporting=false;}
+}
+function importBackup(){setSheet('Восстановить данные',`<p class="sheet-description">Выбери копию «Твой Мерч» (.json). Проверим файл перед восстановлением.</p><label class="file-label">${icon('file',23)} Выбрать копию<input id="backup-file" type="file" accept=".json,application/json"></label><div class="form-error" id="import-error" role="alert"></div>`);sheet.querySelector('#backup-file').addEventListener('change',async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>40*1024*1024)throw new Error('Копия должна быть до 40 МБ.');const data=JSON.parse(await file.text());if(data.app!=='solyanka'||data.version!==1||!Array.isArray(data.photos))throw new Error('Выбери резервную копию «Твой Мерч» версии 1.');validateState(data.state);initializeWorkspace(data.state);for(const photo of data.photos)if(typeof photo.id!=='string'||photo.id.length>100||typeof photo.data!=='string'||photo.data.length>4e6||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo.data))throw new Error('В копии повреждено фото.');openForm('Восстановить эту копию?',`<p class="sheet-description">В файле: мерч ${data.state.inventory.length}, маркеты ${data.state.events.length}, полки ${data.state.shelves.length}, фото ${data.photos.length}.</p><div class="notice">Копия заменит все текущие данные. При необходимости сначала сохрани их.</div><label class="check-field"><input type="checkbox" required> Заменить текущие данные</label>`,'Восстановить данные',async()=>{clearTimeout(saveTimer);const restored=clone(data.state),mapping=new Map();restored.settings.theme=state.settings.theme;restored.settings.backupNoticeSeen=state.settings.backupNoticeSeen===true;restored.settings.onboardingSeen=state.settings.onboardingSeen===true;restored.settings.onboardingVersion=state.settings.onboardingVersion;for(const photo of data.photos){const newid=uid(),parts=photo.data.split(','),binary=atob(parts[1]),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0)),blob=new Blob([bytes],{type:parts[0].split(':')[1].split(';')[0]});await storePhoto(newid,blob);mapping.set(photo.id,newid);}for(const item of restored.inventory)if(item.photo)item.photo=mapping.get(item.photo)||false;for(const line of [...restored.draft.lines,...restored.events.flatMap(e=>e.plan.lines)])if(line.photo)line.photo=mapping.get(line.photo)||false;restored.updatedAt=Date.now();initializeWorkspace(restored,{fresh:true});if(!isDemo)await saveState(restored);clearTimeout(saveTimer);state=restored;storageReadOnly=false;markBackup('');search='';categoryFilter='';eventFilter='all';detailPage={};calcOpen=false;
+ for(const scope of ['inventory','calc','places'])resetListPages(scope);closeSheet();navigate('inventory');toast('Данные восстановлены');});}catch(err){const el=sheet.querySelector('#import-error');if(el)el.textContent=err.message;else toast(err.message);}});}
 
 document.addEventListener('click',async e=>{const button=e.target.closest('[data-action]');if(!button||button.disabled||busy||button.closest('.leaving'))return;const {action,id,value}=button.dataset;try{switch(action){
   case 'nav':if(button.dataset.view==='calc')calcOpen=false;navigate(button.dataset.view);break;
@@ -302,8 +533,19 @@ document.addEventListener('click',async e=>{const button=e.target.closest('[data
   case 'welcome-done':await finishWelcome();break;
   case 'welcome-demo':await finishWelcome();await switchDemo(true);break;
   case 'welcome-step':welcome(Number(value));break;
+  case 'gif-toggle':toggleGifs(button);break;
+  case 'yuna-toggle':
+   yuna3D=!yuna3D;
+   try{localStorage.setItem(yunaKey,yuna3D?'on':'off');}catch{}
+   button.setAttribute('aria-checked',String(yuna3D));
+   app.querySelector('.yuna-preview > :first-child').outerHTML=yunaPortrait();
+   break;
+  case 'catalog-layout':toggleLayout(button);break;
+  case 'pet-open':setSheet('Карманный помощник',pocketPanel());break;
+  case 'pet-color':case 'pet-tap':petAction(button);haptic();break;
   case 'open-profile':profilePage();break;
   case 'show-welcome':welcome();break;
+  case 'show-yuna':showYuna();break;
   case 'chiikawa-photo':showChiikawa(value);break;
 
   case 'calc-step':if(Number(value)>0&&!state.draft.lines.length)break;state.draft.uiStep=Number(value);persistDraft();navigate('calc');break;
@@ -316,7 +558,6 @@ document.addEventListener('click',async e=>{const button=e.target.closest('[data
   case 'exit-demo':await switchDemo(false);break;
   case 'goal-info':goalInfo(value);break;
   case 'metrics-info':metricsInfo();break;
-    case 'mode':if(value==='pro'&&state.draft.mode==='simple'){const p=projection(state.draft);for(const l of state.draft.lines)l.price=p.lines.find(x=>x.itemId===l.itemId).price;for(const b of state.draft.promos){const computed=p.bundles.find(x=>x.id===b.id);b.price=computed.price;b.count=computed.count;}}state.draft.mode=value;persistDraft();render();haptic();break;
   case 'goal':state.draft.goal=value;persistDraft();render();haptic();break;
   case 'new-item':itemForm();break;
   case 'new-item-calc':itemForm(null,true);break;
@@ -336,13 +577,22 @@ document.addEventListener('click',async e=>{const button=e.target.closest('[data
   case 'delete-promo':await commit(next=>{next.draft.promos=next.draft.promos.filter(x=>x.id!==id);});closeSheet();break;
   case 'save-event':eventForm();break;
   case 'reset-draft':openForm('Очистить расчёт?','<p class="sheet-description">Черновик очистится. Инвентарь и маркеты сохранятся.</p>','Новый расчёт',async()=>{await commit(next=>{next.draft=blankPlan();next.editingId=null;});closeSheet();});break;
-  case 'places-tab':placesTab=value;render();break;
-  case 'event-filter':eventFilter=value;render();break;
+  case 'places-tab':if(placesTab!==value){resetListPages('places');placesTab=value;render();}break;
+  case 'event-filter':if(eventFilter!==value){resetListPages('places');eventFilter=value;render();}break;
   case 'new-market':calcOpen=false;if(state.editingId){openForm('Новый расчёт','<p class="sheet-description">Текущий черновик заменится новым. Сохранённый маркет останется.</p>','Новый расчёт',async()=>{await commit(next=>{next.draft=blankPlan();next.editingId=null;});closeSheet();navigate('calc');});}else{navigate('calc');}break;
   case 'event-detail':eventDetail(id);break;
   case 'event-sale':saleForm(id);break;
   case 'finish-event':finishEventPrompt(id);break;
 
+  case 'quick-category':{
+   if(value===categoryFilter)break;
+   resetListPages('inventory');categoryFilter=value;
+   const group=button.parentElement;
+   for(const tab of group.children)tab.setAttribute('aria-pressed',String(tab===button));
+   revealTab(button);
+   swapList(app.querySelector('[data-paged="inventory:items"]'));
+   break;
+  }
   case 'inventory-options':inventoryOptions();break;
   case 'event-meta':eventMeta(id);break;
   case 'edit-event':calcOpen=true;await commit(next=>{const event=next.events.find(e=>e.id===id);if(event.sales.length||event.status==='completed')throw new Error('После продаж план менять нельзя.');next.draft=clone(event.plan);preparePricing(next.draft);next.editingId=id;});closeSheet();navigate('calc');break;
@@ -368,10 +618,68 @@ document.addEventListener('click',async e=>{const button=e.target.closest('[data
   case 'export':await exportBackup();break;
   case 'import':importBackup();break;
 }}catch(err){toast(err.message);}});
-function liveNumber(el){if(!el.dataset.change||el.value===''||!el.validity.valid)return false;const value=Number(el.value);if(!Number.isFinite(value))return false;switch(el.dataset.change){case'stock-qty':return false;case'profit':state.draft.profit=value;break;case'table':state.draft.table=value;break;case'round':state.draft.round=value;break;case'expense':state.draft.expenses.find(x=>x.id===el.dataset.id).amount=value;break;case'line-qty':state.draft.lines.find(x=>x.itemId===el.dataset.id).qty=value;break;case'line-price':state.draft.lines.find(x=>x.itemId===el.dataset.id).price=value;break;case'line-cost':state.draft.lines.find(x=>x.itemId===el.dataset.id).cost=value;break;case'promo-count':state.draft.promos.find(x=>x.id===el.dataset.id).count=value;break;default:return false;}return true;}
-document.addEventListener('input',e=>{if(busy||storageReadOnly)return;const el=e.target;if(liveNumber(el)){persistDraft();scheduleNumbers();}if(el.id==='inventory-search'){resetListPages('inventory');search=el.value;swapList(el.closest('main').querySelector('[data-paged]'));}if(el.dataset.live==='percent'){state.draft.sellPercent=Number(el.value);el.style.setProperty('--range-pct',el.value+'%');persistDraft();scheduleNumbers();}if(el.dataset.live==='promo'){state.draft.promos.find(p=>p.id===el.dataset.id).count=Number(el.value);el.style.setProperty('--range-pct',(Number(el.max)?Number(el.value)/Number(el.max)*100:0)+'%');el.closest('.promo-card').querySelector('[data-change=promo-count]').value=el.value;persistDraft();scheduleNumbers();}if(el.dataset.live==='price'){const line=state.draft.lines.find(l=>l.itemId===el.dataset.id);line.price=Number(el.value);el.style.setProperty('--range-pct',Number(el.value)/Number(el.max)*100+'%');const numberInput=el.closest('.manual-price-card').querySelector('[data-change=line-price]');if(numberInput)numberInput.value=el.value;persistDraft();scheduleNumbers();}});
-document.addEventListener('change',e=>{if(busy)return;const el=e.target;if(el.id==='category-filter'){categoryFilter=el.value;render();return;}if(el.id==='report-month'){reportMonth=el.value||today().slice(0,7);shelfDetail(el.dataset.id);return;}if(['percent','promo'].includes(el.dataset.live)){persistDraft();updateNumbers();return;}const kind=el.dataset.change;if(!kind)return;const value=Number(el.value);if(!el.checkValidity()||!Number.isFinite(value)){el.reportValidity();return;}switch(kind){case'stock-qty':setPlanQuantity(state,el.dataset.id,value);persistDraft();updateStockSelection();return;case'profit':state.draft.profit=value;break;case'table':state.draft.table=value;break;case'round':state.draft.round=value;break;case'expense':state.draft.expenses.find(x=>x.id===el.dataset.id).amount=value;break;case'line-qty':state.draft.lines.find(l=>l.itemId===el.dataset.id).qty=value;break;case'line-price':state.draft.lines.find(l=>l.itemId===el.dataset.id).price=value;break;case'line-cost':state.draft.lines.find(l=>l.itemId===el.dataset.id).cost=value;break;case'promo-count':state.draft.promos.find(p=>p.id===el.dataset.id).count=value;break;}persistDraft();updateNumbers();});
-
+function liveNumber(el,commit=false){
+ const {change,id}=el.dataset;
+ if(!change||change==='stock-qty'||(!commit&&el.value==='')||!el.validity.valid)return false;
+ const value=Number(el.value);
+ if(!Number.isFinite(value))return false;
+ const plan=state.draft;
+ switch(change){
+  case 'profit':case 'table':case 'round':plan[change]=value;break;
+  case 'expense':plan.expenses.find(x=>x.id===id).amount=value;break;
+  case 'line-price':case 'line-cost':{
+   const line=plan.lines.find(x=>x.itemId===id);
+   if(!line)return false;
+   line[change==='line-price'?'price':'cost']=value;
+   break;
+  }
+  default:return false;
+ }
+ return true;
+}
+document.addEventListener('input',e=>{
+ if(busy||storageReadOnly)return;
+ const el=e.target;
+ if(el.id==='inventory-search'){
+  resetListPages('inventory');search=el.value;
+  swapList(el.closest('main').querySelector('[data-paged]'));
+  return;
+ }
+ if(el.dataset.live==='percent'){
+  state.draft.sellPercent=Number(el.value);
+  el.style.setProperty('--range-pct',el.value+'%');
+ }else if(el.dataset.live==='price'){
+  const line=state.draft.lines.find(l=>l.itemId===el.dataset.id);
+  if(!line)return;
+  line.price=Number(el.value);
+  el.style.setProperty('--range-pct',line.price/Number(el.max)*100+'%');
+  el.closest('.manual-price-card').querySelector('[data-change=line-price]').value=el.value;
+ }else if(!liveNumber(el))return;
+ persistDraft();scheduleNumbers();
+});
+document.addEventListener('change',e=>{
+ if(busy)return;
+ const el=e.target;
+ if(el.id==='report-month'){reportMonth=el.value||today().slice(0,7);shelfDetail(el.dataset.id);return;}
+ if(storageReadOnly||!el.dataset.change)return;
+ if(!el.checkValidity()||!Number.isFinite(Number(el.value))){el.reportValidity();return;}
+ if(el.dataset.change!=='stock-qty'){
+  if(liveNumber(el,true)){persistDraft();scheduleNumbers();}
+  return;
+ }
+ const previousLines=state.draft.lines.length,previousPromos=state.draft.promos.length;
+ const value=Number(el.value);
+ try{setPlanQuantity(state,el.dataset.id,value);}
+ catch(error){
+  el.value=state.draft.lines.find(line=>line.itemId===el.dataset.id)?.qty??0;
+  syncChoice(el.closest('.stock-choice'));
+  toast(error.message);
+  return;
+ }
+ persistDraft();
+ if(!value&&Number(el.max)===0)swapList(el.closest('[data-paged]'));
+ updateStockSelection(previousLines!==state.draft.lines.length,previousPromos!==state.draft.promos.length);
+});
 
 function flushState(){clearTimeout(saveTimer);if(state&&!isDemo&&!storageReadOnly){try{localStorage.setItem('solyanka-state-v1',JSON.stringify(state));}catch{}saveState(state).catch(()=>{});}}
 window.addEventListener('pagehide',flushState);
@@ -405,7 +713,7 @@ function initTelegram(){
   if(state)applyTheme();
  }catch{}
 }
-try{const loaded=isDemo?demoState():await loadState();state=loaded||emptyState();validateState(state);state.settings.theme='light';initializeWorkspace(state);render();initTelegram();if(!globalThis.Telegram?.WebApp)window.addEventListener('load',initTelegram,{once:true});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});if(!isDemo){if(state.settings.onboardingVersion!==4)welcome();else if(state.settings.backupNoticeSeen!==true)backupNotice();}}catch(err){storageReadOnly=true;state=emptyState();render();info('Ошибка загрузки','Данные не изменены. Перезагрузи приложение или восстанови копию в настройках.','Причина: '+esc(err.message));}
+try{const loaded=isDemo?demoState():await boundedStorage(loadState());state=loaded||emptyState();validateState(state);state.settings.theme='light';initializeWorkspace(state);render();initTelegram();if(!globalThis.Telegram?.WebApp)window.addEventListener('load',initTelegram,{once:true});if('serviceWorker'in navigator&&!location.pathname.includes('/tests/'))navigator.serviceWorker.register('./sw.js').catch(()=>{});if(!isDemo){if(state.settings.onboardingVersion!==4)welcome();else if(state.settings.backupNoticeSeen!==true)backupNotice();}}catch(err){storageReadOnly=true;state=emptyState();render();info('Ошибка загрузки','Данные не изменены. Перезагрузи приложение или восстанови копию в настройках.','Причина: '+esc(err.message));}
 
 // Progressive forms retain the original controls and values while hiding later
 // fields. Native validation runs only for the current step, then for all fields.
@@ -479,7 +787,7 @@ async function switchDemo(enabled){
   validateState(next);initializeWorkspace(next);next.settings.theme=state.settings.theme;
   // Commit the mode only after loading succeeds; never persist demo data.
   closeSheet();
-  photoCache.clear();demoPhotos.clear();resetListPages('inventory');resetListPages('calc');
+  photoCache.clear();demoPhotos.clear();demoPreparedAt='';resetListPages('inventory');resetListPages('calc');resetListPages('places');
   state=next;isDemo=enabled;personalSnapshot=enabled?personalSnapshot:null;
   search='';categoryFilter='';inventorySort='name';detailPage={};calcOpen=false;placesTab='markets';eventFilter='all';
   settingsReturn={view:'inventory',scroll:0};
@@ -493,7 +801,7 @@ function futureFeature(label,description){return `<div class="planned-feature"><
 function profilePage(){
  const profile=isDemo?null:telegramProfile(globalThis.Telegram?.WebApp);
  const name=profile?.name||(isDemo?'Демо-профиль':'Мой профиль');
- setSheet('Профиль',`<div class="profile-card"><span class="profile-avatar profile-avatar-large"><span>${esc(profile?.initial||'Я')}</span>${profile?.photo?`<img src="${esc(profile.photo)}" alt="" referrerpolicy="no-referrer" data-avatar>`:''}</span><h3>${esc(name)}</h3><p>${profile?'Имя и фото из Telegram':isDemo?'Здесь будет твой профиль':'Открой миниаппу в Telegram, чтобы увидеть имя и фото.'}</p></div><div class="profile-friends"><h3>Друзья</h3><p>Приглашения по ссылке и совместный учёт появятся позже.</p>${futureFeature('Мои друзья','')}${futureFeature('Добавить друга','')}</div><p class="profile-local">${icon('lock',16)} Сейчас запасы хранятся только на этом устройстве.</p>`);
+ setSheet('Профиль',`<div class="profile-card">${appearance==='retro'?pixelMerch('Брелок'):''}<span class="profile-avatar profile-avatar-large"><span>${esc(profile?.initial||'Я')}</span>${profile?.photo?`<img src="${esc(profile.photo)}" alt="" referrerpolicy="no-referrer" data-avatar>`:''}</span><h3>${esc(name)}</h3><p>${profile?'Имя и фото из Telegram':isDemo?'Здесь будет твой профиль':'Открой миниаппу в Telegram, чтобы увидеть имя и фото.'}</p></div><div class="profile-friends"><h3>Друзья</h3><p>Приглашения по ссылке и совместный учёт появятся позже.</p>${futureFeature('Мои друзья','')}${futureFeature('Добавить друга','')}</div><p class="profile-local">${icon('lock',16)} Сейчас запасы хранятся только на этом устройстве.</p>`);
 }
 
 function finishEventPrompt(id){
@@ -516,13 +824,22 @@ function finishEventPrompt(id){
 function syncChoice(tile){
  const input=tile.querySelector('input[type=number]'),qty=Number(input.value)||0,max=Number(input.max);tile.classList.toggle('selected',qty>0);
  tile.querySelector('[data-counter="-1"]').disabled=qty<=0;tile.querySelector('[data-counter="1"]').disabled=qty>=max;
- const picture=tile.querySelector('[data-counter-toggle]');picture.setAttribute('aria-pressed',String(qty>0));picture.setAttribute('aria-label',`${qty?'Убрать':'Выбрать'} ${tile.querySelector('h3').textContent}`);
+ const picture=tile.querySelector('[data-counter-toggle]');picture.disabled=max<1&&!qty;picture.setAttribute('aria-pressed',String(qty>0));picture.setAttribute('aria-label',`${qty?'Убрать':'Выбрать'} ${tile.querySelector('h3').textContent}`);
 }
-function updateStockSelection(){
-
- for(const button of document.querySelectorAll('[data-calc-next],.wizard-nav [data-action="calc-step"], [data-action="save-event"],.bundle-create'))button.disabled=!state.draft.lines.length&&button.dataset.value!=='0';
- const promos=document.querySelector('#calc-promos'),prices=document.querySelector('#pro-prices [data-paged]');
- if(promos||prices){const p=projection(state.draft);if(promos)promos.outerHTML=promoSection(p);if(prices){prices.innerHTML=pricesPage(p);prepareInputs(prices);}hydratePhotos();updateNumbers(p);}
+function updateStockSelection(linesChanged,promosChanged){
+ const plan=state.draft;
+ for(const button of document.querySelectorAll('[data-calc-next],.wizard-nav [data-action="calc-step"],[data-action="save-event"],.bundle-create')){
+  button.disabled=!plan.lines.length&&button.dataset.value!=='0';
+ }
+ const prices=document.querySelector('#pro-prices [data-paged]');
+ if(!prices)return;
+ // Changing just a number must leave photos, manual inputs and focus intact.
+ if(!linesChanged){scheduleNumbers();return;}
+ const p=projection(plan);
+ if(promosChanged)document.querySelector('#calc-promos').outerHTML=promoSection(p);
+ prices.innerHTML=pricesPage(p);prepareInputs(prices);
+ hydratePhotos(promosChanged?app:prices);
+ updateNumbers(p);
 }
 document.addEventListener('click',e=>{
  const counter=e.target.closest('[data-counter],[data-counter-toggle]');if(!counter||counter.disabled||busy||storageReadOnly)return;

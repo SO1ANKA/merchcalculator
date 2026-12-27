@@ -44,12 +44,20 @@ html.editing-field:not(.modal-open) #toast{bottom:calc(var(--keyboard-offset) + 
  .sheet-body .form-error:not(:empty){padding:8px 0}
  .sheet-body .detail-tabs{top:55px}
 }
+/* Keep long product names from taking over the sticky header. The full
+   name stays in the heading for assistive technology and after editing. */
+html:is(.short-view,.editing-field) body dialog[open] .sheet-header h2{
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+}
 html.short-view body dialog[open] .sheet-header{position:static;min-height:40px;padding-block:4px}
 html.short-view body dialog[open]:not(.welcome-sheet,.chiikawa-sheet) .sheet-footer,
 html.short-view .detail-tabs{position:static}
 html.short-view body dialog[open]{scroll-padding-block:10px}
-html.short-view .quantity-dialog .quantity-limit{display:none}
-html.short-view .quantity-dialog .sheet-body{padding-top:6px}
+html.short-view body dialog.quantity-dialog[open] .sheet-body{padding-block:5px 8px}
+html.short-view body dialog.quantity-dialog[open] .quantity-limit{margin:0 0 6px;font-size:14px;line-height:1.25;text-align:center}
+html.short-view body dialog.quantity-dialog[open] .quantity-picker{margin:0}
+html.short-view body dialog.quantity-dialog[open] .sheet-footer{padding:0;margin:8px 0 0;box-shadow:none}
+html.short-view body .simple-calculator>#summary,html.short-view body .pro-layout .summary-column{position:static}
 @media(prefers-reduced-motion:no-preference){
  dialog[open]:not(.leaving){animation:pop-in 175ms cubic-bezier(.2,.8,.2,1)}
  dialog[open]::backdrop{animation:dim-in 150ms ease-out}
@@ -88,4 +96,31 @@ html body dialog .quantity-picker .field-hint-error{grid-column:1/-1;grid-row:2}
 @media(prefers-reduced-motion:no-preference){
  .sheet-body .category-choice{transition:background .12s,border-color .12s}
  .sheet-body .category-choice:active svg{translate:0 1px}
+}
+
+[data-backup-time]:not([hidden]){display:block;color:var(--green);font-size:13px;line-height:1.4;margin:0 0 12px}
+.held-stock{margin-block:14px 20px}
+.held-stock h3{font-size:16px;margin-bottom:8px}
+.held-stock>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-block:9px;border-top:1px dashed var(--line);font-size:14px}
+.held-stock span{overflow-wrap:anywhere}
+.held-stock strong{white-space:nowrap;color:var(--green)}
+.payoff-caption{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.payoff-caption b{color:var(--ink);font-variant-numeric:tabular-nums}
+@media(min-height:501px){
+ .simple-calculator>#summary{top:calc(var(--safe-top,0px) - var(--fold,0px))}
+}
+@media(min-height:501px) and (max-width:1020px){
+ .pro-layout .summary-column{top:calc(var(--safe-top,0px) - var(--fold,0px))}
+}
+@media(prefers-reduced-motion:reduce){.payoff-track>span{transition:none}}
+.inventory-open .unit-cost{display:inline-block}
+.pro-layout>.calc-content{min-width:0}
+/* At tablet width the side rail would leave under 300px for both stock columns. */
+@media(min-width:761px) and (max-width:1020px){
+ .pro-layout{display:flex;flex-direction:column;align-items:stretch}
+ .pro-layout .summary-column{align-self:stretch}
+}
+@media(max-width:1020px){
+ html.editing-field:not(.modal-open) .pro-layout .summary-column,
+ html.editing-field:not(.modal-open) .simple-calculator>#summary{position:static}
 }
